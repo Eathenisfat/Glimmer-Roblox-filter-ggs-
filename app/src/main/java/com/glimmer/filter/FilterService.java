@@ -58,15 +58,18 @@ public class FilterService extends Service {
         Notification.Builder nb = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("Glimmer is running")
-                .setContentText("Pull down the bar in game and tap Clip or Screenshot.")
+                .setContentText("Expand this to use Clip, Screenshot or Stop.")
+                .setStyle(new Notification.BigTextStyle().bigText(
+                        "Clip saves the last seconds of play. Screenshot saves the current frame. "
+                        + "Neither includes the notification bar."))
                 .setOngoing(true);
-        if (Prefs.clip) {
+        {
             nb.addAction(new Notification.Action.Builder(null, "Clip",
                     PendingIntent.getService(this, 1,
                             new Intent(this, FilterService.class).setAction(ACTION_CLIP),
                             PendingIntent.FLAG_IMMUTABLE)).build());
         }
-        if (Prefs.shotBtn) {
+        {
             nb.addAction(new Notification.Action.Builder(null, "Screenshot",
                     PendingIntent.getService(this, 2,
                             new Intent(this, FilterService.class).setAction(ACTION_SHOT),

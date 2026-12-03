@@ -149,8 +149,15 @@ public class MainActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         root.addView(clipBar);
-        root.addView(text("Screenshot and clip buttons appear on the left edge while Roblox is open, "
-                + "and as buttons in the Glimmer notification. Changes to these options apply the next "
+        CheckBox fl = new CheckBox(this);
+        fl.setText("Also show floating buttons on screen (off = notification and Quick Settings tiles only)");
+        fl.setTextColor(0xFFDDDDDD);
+        fl.setChecked(Prefs.floatBtns);
+        fl.setOnCheckedChangeListener((cb, on) -> Prefs.setFloatBtns(this, on));
+        root.addView(fl);
+        root.addView(text("Use Clip and Screenshot from the Glimmer notification (expand it), or add the "
+                + "\"Glimmer clip\" and \"Glimmer screenshot\" tiles: swipe down twice, tap the pencil, "
+                + "and drag them in. Changes to these options apply the next "
                 + "time you start the filter. Clips are kept in memory and include the filter; "
                 + "the audio is Roblox's sound only.", 12, 0xFF999999, false));
 

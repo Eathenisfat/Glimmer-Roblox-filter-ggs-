@@ -40,7 +40,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root != null) {
                 CharSequence p = root.getPackageName();
-                if (p != null) evaluate(p.toString());
+                if (p != null) evaluate(p.toString(), true);
             }
             main.postDelayed(this, 400);
         }
@@ -74,7 +74,13 @@ public class FilterAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkg = event.getPackageName();
-        if (pkg != null) evaluate(pkg.toString());
+        if (pkg == null) return;
+        if (pkg.toString().equals(getPackageName())) {
+            // Our own overlay windows fire events too; only the app screen itself counts.
+            CharSequence cls = event.getClassName();
+            if (cls == null || !cls.toString().endsWith("MainActivity")) return;
+        }
+        evaluate(pkg.toString(), false);
     }
 
     /**
@@ -82,9 +88,12 @@ public class FilterAccessibilityService extends AccessibilityService {
      * keeps running (it only ever contains Roblox, never the shade), but the filter overlay
      * is hidden so you can use the shade.
      */
-    private void evaluate(String p) {
+    private int pendFront = -1, pendShade = -1, pendCount;
+
+    private void evaluate(String p, boolean fromPoll) {
         boolean front = robloxInFront, shade = shadeOpen;
         if (p.equals(getPackageName())) {
+            if (fromPoll) return; // our overlays are not "the app on top"
             front = false; shade = false;
         } else if (p.equals(Prefs.TARGET_PACKAGE)) {
             front = true; shade = false;
@@ -93,7 +102,14 @@ public class FilterAccessibilityService extends AccessibilityService {
         } else if (!p.contains("inputmethod") && !p.contains("keyboard")) {
             front = false; shade = false;
         }
-        if (front == robloxInFront && shade == shadeOpen) return;
+        if (front == robloxInFront && shade == shadeOpen) { pendCount = 0; return; }
+        if (fromPoll) {
+            // Polling is noisy: act only when the same new answer comes twice in a row.
+            int f = front ? 1 : 0, s2 = shade ? 1 : 0;
+            if (f == pendFront && s2 == pendShade) pendCount++; else { pendFront = f; pendShade = s2; pendCount = 1; }
+            if (pendCount < 2) return;
+        }
+        pendCount = 0;
         if (shade && !shadeOpen) shadeOpenedUs = System.nanoTime() / 1000;
         if (!shade) shadeOpenedUs = 0;
         robloxInFront = front;
@@ -219,7 +235,7 @@ public class FilterAccessibilityService extends AccessibilityService {
 
     /** Small floating buttons (screenshot / clip). Only these spots take touches. */
     private void addControls() {
-        if (!Prefs.clip && !Prefs.shotBtn) return;
+        if (!Prefs.floatBtns || (!Prefs.clip && !Prefs.shotBtn)) return;
         controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
         if (Prefs.shotBtn) {
