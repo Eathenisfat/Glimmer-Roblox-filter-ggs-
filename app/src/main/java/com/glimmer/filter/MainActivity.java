@@ -25,7 +25,10 @@ public class MainActivity extends Activity {
     private static final int REQ_IMAGE = 101;
     private static final int REQ_AUDIO = 102;
 
-    private final SeekBar[] bars = new SeekBar[Prefs.NAMES.length];
+    private final SeekBar[] bars = new SeekBar[Prefs.COUNT];
+    private final TextView[] vals = new TextView[Prefs.COUNT];
+    private final Button[] builtInBtns = new Button[Prefs.PRESET_NAMES.length];
+    private final java.util.List<Button> customBtns = new java.util.ArrayList<>();
     private PreviewView preview;
     private TextView status;
     private Button startStop;
@@ -34,6 +37,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        DebugLog.init(this);
         Prefs.load(this);
         requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
 
@@ -175,6 +179,12 @@ public class MainActivity extends Activity {
                 syncBars();
                 preview.requestRender();
             });
+            p.setOnLongClickListener(v -> {
+                copyText("Glimmer preset", Prefs.toCode(Prefs.PRESET_NAMES[idx], Prefs.PRESETS[idx]));
+                Toast.makeText(this, "Preset code copied", Toast.LENGTH_SHORT).show();
+                return true;
+            });
+            builtInBtns[i] = p;
             presets.addView(p, new LinearLayout.LayoutParams(0, -2, 1f));
         }
         root.addView(presets);
@@ -183,51 +193,125 @@ public class MainActivity extends Activity {
         customBox = new LinearLayout(this);
         customBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(customBox);
-        Button save = button("+ Save current settings as preset");
+        LinearLayout saveRow = new LinearLayout(this);
+        saveRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button save = button("+ Save current");
         save.setAllCaps(false);
-        save.setOnClickListener(v -> askName("New preset", "", name -> {
-            java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
-            if (list.size() >= Prefs.MAX_CUSTOM) {
-                Toast.makeText(this, "You can save up to " + Prefs.MAX_CUSTOM
-                        + " presets. Long-press one to delete it.", Toast.LENGTH_LONG).show();
-                return;
-            }
-            list.add(new Prefs.Custom(name, Prefs.progress.clone()));
-            Prefs.saveCustom(this, list);
-            buildCustom();
-        }));
-        root.addView(save);
-        root.addView(text("Tap a preset to use it. Long-press one of yours to update, rename or delete it.",
+        save.setOnClickListener(v -> askName("New preset", "", name ->
+                addCustom(new Prefs.Custom(name, Prefs.progress.clone()))));
+        Button paste = button("Paste a code");
+        paste.setAllCaps(false);
+        paste.setOnClickListener(v -> askCode());
+        saveRow.addView(save, new LinearLayout.LayoutParams(0, -2, 1f));
+        saveRow.addView(paste, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(saveRow);
+        root.addView(text("Tap a preset to use it. The one you're using is highlighted. Long-press one of "
+                + "yours to copy its code, update, rename or delete it. Long-press a built-in one to copy "
+                + "its code. Send a code to a friend and they can tap \"Paste a code\".",
                 12, 0xFF999999, false));
         buildCustom();
 
         root.addView(text("Fine tune", 18, Color.WHITE, true));
         for (int i = 0; i < Prefs.NAMES.length; i++) {
             final int idx = i;
-            root.addView(text(Prefs.NAMES[i], 14, 0xFFDDDDDD, false));
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(text(Prefs.NAMES[i], 14, 0xFFDDDDDD, false), new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView val = text("", 14, Color.WHITE, true);
+            val.setMinWidth(dp(44));
+            val.setGravity(Gravity.END);
+            head.addView(val);
+            TextView reset = text("Reset", 13, 0xFF7FB2FF, false);
+            reset.setPadding(dp(14), dp(10), dp(4), dp(4));
+            reset.setOnClickListener(v -> {
+                Prefs.set(this, idx, Prefs.PRESETS[0][idx]);
+                syncBars();
+                preview.requestRender();
+            });
+            head.addView(reset);
+            root.addView(head);
             SeekBar bar = new SeekBar(this);
             bar.setMax(100);
             bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                    vals[idx].setText(valueText(idx, p));
                     if (fromUser) {
                         Prefs.set(MainActivity.this, idx, p);
                         preview.requestRender();
+                        highlight();
                     }
                 }
                 @Override public void onStartTrackingTouch(SeekBar s) {}
                 @Override public void onStopTrackingTouch(SeekBar s) {}
             });
             bars[i] = bar;
+            vals[i] = val;
             root.addView(bar);
         }
-        root.addView(text("Tip: if it gets laggy or hot, lower Glow first (it's the most expensive), "
-                + "then Sharpen, or set everything to Off.", 12, 0xFF999999, false));
+        root.addView(text("Shadows up = brighter dark areas. Highlights down = softer bright areas like the sky. "
+                + "Tip: if it gets laggy or hot, lower Glow first (it's the most expensive), "
+                + "then Sharpen, or pick a lower Quality.", 12, 0xFF999999, false));
+
+        root.addView(text("Quality", 18, Color.WHITE, true));
+        android.widget.RadioGroup qg = new android.widget.RadioGroup(this);
+        qg.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < Prefs.QUALITY_NAMES.length; i++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(this);
+            rb.setId(1000 + i);
+            rb.setText(Prefs.QUALITY_NAMES[i]);
+            rb.setTextColor(0xFFDDDDDD);
+            qg.addView(rb, new android.widget.RadioGroup.LayoutParams(0, -2, 1f));
+        }
+        qg.check(1000 + Prefs.quality);
+        qg.setOnCheckedChangeListener((g, id) -> Prefs.setQuality(this, id - 1000));
+        root.addView(qg);
+        root.addView(text("Lower quality draws the filter at a smaller size and stretches it to fit: "
+                + "less lag and heat, but a bit blurrier. Screenshots and clips get smaller too. "
+                + "Applies the next time you start the filter.", 12, 0xFF999999, false));
+
+        root.addView(text("Help", 18, Color.WHITE, true));
+        Button guide = button("Setup guide");
+        guide.setAllCaps(false);
+        guide.setOnClickListener(v -> showGuide(0));
+        root.addView(guide);
+        TextView bug = text("Found a bug? Ping Eathen! Tap \"Copy log\" and paste it to Eathen "
+                + "so the problem can be tracked down.", 14, 0xFFFFD166, false);
+        root.addView(bug);
+        LinearLayout logRow = new LinearLayout(this);
+        logRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyLog = button("Copy log");
+        copyLog.setAllCaps(false);
+        copyLog.setOnClickListener(v -> {
+            copyText("Glimmer debug log", DebugLog.text());
+            Toast.makeText(this, "Log copied. Paste it to Eathen.", Toast.LENGTH_SHORT).show();
+        });
+        Button showLog = button("Show log");
+        showLog.setAllCaps(false);
+        showLog.setOnClickListener(v -> showLog());
+        Button clearLog = button("Clear");
+        clearLog.setAllCaps(false);
+        clearLog.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setMessage("Clear the debug log?")
+                .setPositiveButton("Clear", (d, w) -> {
+                    DebugLog.clear();
+                    Toast.makeText(this, "Log cleared", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show());
+        logRow.addView(copyLog, new LinearLayout.LayoutParams(0, -2, 1f));
+        logRow.addView(showLog, new LinearLayout.LayoutParams(0, -2, 1f));
+        logRow.addView(clearLog, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(logRow);
+        root.addView(text("The log only records what Glimmer did (filter on/off, which app was in front, "
+                + "errors). It stays on your phone unless you copy it.", 12, 0xFF999999, false));
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(0xFF15151C);
         sv.addView(root);
         setContentView(sv);
         syncBars();
+        if (!Prefs.guideDone(this)) showGuide(0);
     }
 
     @Override
@@ -283,6 +367,7 @@ public class MainActivity extends Activity {
     /** Rebuilds the "My presets" buttons, three per row. */
     private void buildCustom() {
         customBox.removeAllViews();
+        customBtns.clear();
         java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
         if (list.isEmpty()) {
             customBox.addView(text("None yet.", 12, 0xFF999999, false));
@@ -306,6 +391,7 @@ public class MainActivity extends Activity {
                 syncBars();
                 preview.requestRender();
             });
+            customBtns.add(b);
             b.setOnLongClickListener(v -> {
                 customMenu(idx);
                 return true;
@@ -315,21 +401,26 @@ public class MainActivity extends Activity {
         // Pad the last row so buttons keep the same width.
         int rest = (3 - list.size() % 3) % 3;
         for (int k = 0; k < rest; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        if (vals[0] != null) highlight();
     }
 
     private void customMenu(int idx) {
         java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
         if (idx >= list.size()) return;
         Prefs.Custom p = list.get(idx);
-        String[] items = {"Update with current settings", "Rename", "Delete"};
+        String[] items = {"Copy preset code", "Update with current settings", "Rename", "Delete"};
         new android.app.AlertDialog.Builder(this)
                 .setTitle(p.name)
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
+                        copyText("Glimmer preset", Prefs.toCode(p.name, p.v));
+                        Toast.makeText(this, "Preset code copied", Toast.LENGTH_SHORT).show();
+                    } else if (which == 1) {
                         System.arraycopy(Prefs.progress, 0, p.v, 0, p.v.length);
                         Prefs.saveCustom(this, list);
+                        highlight();
                         Toast.makeText(this, "Updated \"" + p.name + "\"", Toast.LENGTH_SHORT).show();
-                    } else if (which == 1) {
+                    } else if (which == 2) {
                         askName("Rename preset", p.name, name -> {
                             p.name = name;
                             Prefs.saveCustom(this, list);
@@ -373,7 +464,148 @@ public class MainActivity extends Activity {
     }
 
     private void syncBars() {
-        for (int i = 0; i < bars.length; i++) bars[i].setProgress(Prefs.progress[i]);
+        for (int i = 0; i < bars.length; i++) {
+            bars[i].setProgress(Prefs.progress[i]);
+            vals[i].setText(valueText(i, Prefs.progress[i]));
+        }
+        highlight();
+    }
+
+    /** Sliders that start in the middle show -50..+50 so 0 means "unchanged". */
+    private static String valueText(int idx, int p) {
+        boolean centered = Prefs.PRESETS[0][idx] == 50;
+        if (!centered) return String.valueOf(p);
+        int d = p - 50;
+        return d > 0 ? "+" + d : String.valueOf(d);
+    }
+
+    /** Colors the preset button(s) that match the current sliders. */
+    private void highlight() {
+        int[] cur = Prefs.progress;
+        int bi = Prefs.matchBuiltIn(cur);
+        for (int i = 0; i < builtInBtns.length; i++) tint(builtInBtns[i], i == bi);
+        java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
+        for (int i = 0; i < customBtns.size() && i < list.size(); i++) {
+            tint(customBtns.get(i), java.util.Arrays.equals(list.get(i).v, cur));
+        }
+    }
+
+    private static void tint(Button b, boolean on) {
+        b.setBackgroundTintList(on ? android.content.res.ColorStateList.valueOf(0xFF3D6FE0) : null);
+        if (b.getTag() == null) b.setTag(b.getTextColors());
+        if (on) b.setTextColor(Color.WHITE);
+        else b.setTextColor((android.content.res.ColorStateList) b.getTag());
+    }
+
+    private void addCustom(Prefs.Custom p) {
+        java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
+        if (list.size() >= Prefs.MAX_CUSTOM) {
+            Toast.makeText(this, "You can save up to " + Prefs.MAX_CUSTOM
+                    + " presets. Long-press one to delete it.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        list.add(p);
+        Prefs.saveCustom(this, list);
+        buildCustom();
+    }
+
+    private void askCode() {
+        android.widget.EditText in = new android.widget.EditText(this);
+        in.setHint("GLIMMER:Name:30,58,...");
+        android.content.ClipboardManager cm = getSystemService(android.content.ClipboardManager.class);
+        if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+            CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+            if (t != null && t.toString().contains("GLIMMER:")) in.setText(t);
+        }
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(in, new LinearLayout.LayoutParams(-1, -2));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Paste a preset code")
+                .setView(wrap)
+                .setPositiveButton("Add", (d, w) -> {
+                    Prefs.Custom p = Prefs.fromCode(in.getText().toString());
+                    if (p == null) {
+                        Toast.makeText(this, "That doesn't look like a Glimmer preset code.",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    addCustom(p);
+                    Prefs.applyValues(this, p.v);
+                    syncBars();
+                    preview.requestRender();
+                    Toast.makeText(this, "Added \"" + p.name + "\"", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void copyText(String label, String text) {
+        android.content.ClipboardManager cm = getSystemService(android.content.ClipboardManager.class);
+        if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
+    }
+
+    private void showLog() {
+        TextView t = new TextView(this);
+        t.setText(DebugLog.text());
+        t.setTextSize(11);
+        t.setTypeface(android.graphics.Typeface.MONOSPACE);
+        t.setTextColor(0xFFDDDDDD);
+        t.setTextIsSelectable(true);
+        t.setPadding(dp(16), dp(8), dp(16), dp(8));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(t);
+        sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Debug log")
+                .setView(sv)
+                .setPositiveButton("Copy", (d, w) -> {
+                    copyText("Glimmer debug log", DebugLog.text());
+                    Toast.makeText(this, "Log copied. Paste it to Eathen.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private static final String[][] GUIDE = {
+            {"Welcome to Glimmer",
+             "Glimmer puts a filter over Roblox: sharper, more colorful, warmer, whatever you like. "
+             + "It only changes the picture, never the game, so it's not a mod or exploit.\n\n"
+             + "This takes about a minute to set up."},
+            {"Step 1: Accessibility",
+             "Tap \"1. Enable accessibility service\", find \"Glimmer filter overlay\" and turn it on.\n\n"
+             + "This lets Glimmer draw over Roblox while your taps still go through to the game.\n\n"
+             + "If it's greyed out: Settings > Apps > Glimmer > the \u22EE menu at the top > "
+             + "\"Allow restricted settings\", then try again."},
+            {"Step 2: Start the filter",
+             "Open Roblox once, then come back here and tap \"2. Start filter\".\n\n"
+             + "Android asks what to share. Pick \"A single app\", then pick Roblox. "
+             + "Glimmer only ever sees Roblox, not your other apps or notifications.\n\n"
+             + "Android asks this every time you start the filter. That's normal."},
+            {"Step 3: Play",
+             "Switch to Roblox. The filter turns on by itself when Roblox is in front, and hides "
+             + "when you leave or pull down the notification bar.\n\n"
+             + "Pick a preset or move the sliders here; the preview at the top shows the change."},
+            {"Clips and screenshots",
+             "Turn on clips under Extras. Then use the Glimmer notification (expand it) or add the "
+             + "\"Glimmer clip\" and \"Glimmer screenshot\" Quick Settings tiles.\n\n"
+             + "Screenshots go to Pictures/Glimmer and clips to Movies/Glimmer."},
+            {"If something goes wrong",
+             "Scroll to Help at the bottom. Tap \"Copy log\" and send it to Eathen.\n\n"
+             + "You can open this guide again from there too."}};
+
+    private void showGuide(int page) {
+        boolean last = page == GUIDE.length - 1;
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
+                .setTitle(GUIDE[page][0] + "  (" + (page + 1) + "/" + GUIDE.length + ")")
+                .setMessage(GUIDE[page][1])
+                .setCancelable(false)
+                .setPositiveButton(last ? "Done" : "Next", (d, w) -> {
+                    if (last) Prefs.setGuideDone(this); else showGuide(page + 1);
+                });
+        if (page > 0) b.setNeutralButton("Back", (d, w) -> showGuide(page - 1));
+        if (!last) b.setNegativeButton("Skip", (d, w) -> Prefs.setGuideDone(this));
+        b.show();
     }
 
     private int dp(int v) {

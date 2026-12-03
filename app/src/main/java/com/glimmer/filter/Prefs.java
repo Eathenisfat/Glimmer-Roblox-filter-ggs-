@@ -8,14 +8,21 @@ final class Prefs {
     static final String TARGET_PACKAGE = "com.roblox.client";
 
     static final String[] NAMES = {
-            "Sharpen", "Contrast", "Saturation", "Warmth", "Glow", "Vignette", "Brightness"};
+            "Sharpen", "Contrast", "Saturation", "Warmth", "Glow", "Vignette", "Brightness",
+            "Shadows", "Highlights"};
+    static final int COUNT = NAMES.length;
     static final String[] PRESET_NAMES = {"Off", "Vivid", "Crisp", "Cinematic", "Warm"};
     static final int[][] PRESETS = {
-            {0, 50, 50, 50, 0, 0, 50},
-            {30, 58, 72, 55, 25, 0, 52},
-            {75, 56, 58, 50, 0, 0, 50},
-            {40, 64, 45, 45, 35, 45, 46},
-            {20, 55, 60, 75, 20, 10, 52}};
+            {0, 50, 50, 50, 0, 0, 50, 50, 50},
+            {30, 58, 72, 55, 25, 0, 52, 55, 50},
+            {75, 56, 58, 50, 0, 0, 50, 50, 50},
+            {40, 64, 45, 45, 35, 45, 46, 45, 45},
+            {20, 55, 60, 75, 20, 10, 52, 55, 50}};
+
+    /** Render quality: share of full resolution the filter draws at. */
+    static final String[] QUALITY_NAMES = {"Full", "High", "Medium", "Low"};
+    static final float[] QUALITY_SCALE = {1f, 0.85f, 0.7f, 0.5f};
+    static volatile int quality = 0;
 
     static volatile boolean saver = true;
     static volatile boolean hud = true;
@@ -44,6 +51,7 @@ final class Prefs {
         shotBtn = s.getBoolean("shotBtn", false);
         smart = s.getBoolean("smart", false);
         floatBtns = s.getBoolean("floatBtns", false);
+        quality = Math.max(0, Math.min(QUALITY_NAMES.length - 1, s.getInt("quality", 0)));
         values = map(progress);
     }
 
@@ -75,6 +83,19 @@ final class Prefs {
     static void setSmart(Context c, boolean v) {
         smart = v;
         sp(c).edit().putBoolean("smart", v).apply();
+    }
+
+    static void setQuality(Context c, int v) {
+        quality = v;
+        sp(c).edit().putInt("quality", v).apply();
+    }
+
+    static boolean guideDone(Context c) {
+        return sp(c).getBoolean("guideDone", false);
+    }
+
+    static void setGuideDone(Context c) {
+        sp(c).edit().putBoolean("guideDone", true).apply();
     }
 
     static void setHud(Context c, boolean v) {
@@ -134,6 +155,52 @@ final class Prefs {
         sp(c).edit().putString("custom", a.toString()).apply();
     }
 
+    /** Index of the built-in preset matching these values, or -1. */
+    static int matchBuiltIn(int[] vals) {
+        for (int i = 0; i < PRESETS.length; i++) {
+            if (java.util.Arrays.equals(PRESETS[i], vals)) return i;
+        }
+        return -1;
+    }
+
+    // ---- Preset codes, e.g. "GLIMMER:Sunset:30,58,72,55,25,0,52,55,50" ----
+
+    static String toCode(String name, int[] vals) {
+        StringBuilder sb = new StringBuilder("GLIMMER:");
+        sb.append(name.replace(":", "").replace("\n", " ").trim()).append(':');
+        for (int i = 0; i < vals.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(vals[i]);
+        }
+        return sb.toString();
+    }
+
+    /** Reads a preset code. Returns null if it isn't one. Older 7-number codes work too. */
+    static Custom fromCode(String code) {
+        if (code == null) return null;
+        code = code.trim();
+        int start = code.indexOf("GLIMMER:");
+        if (start < 0) return null;
+        String[] parts = code.substring(start + 8).split(":");
+        if (parts.length < 2) return null;
+        String name = parts[0].trim();
+        String[] nums = parts[1].trim().split("\\s*,\\s*");
+        if (nums.length < 7 || nums.length > COUNT) return null;
+        int[] vals = PRESETS[0].clone();
+        try {
+            for (int i = 0; i < nums.length; i++) {
+                int x = Integer.parseInt(nums[i].replaceAll("[^0-9-]", ""));
+                if (x < 0 || x > 100) return null;
+                vals[i] = x;
+            }
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (name.isEmpty()) name = "Shared preset";
+        if (name.length() > 20) name = name.substring(0, 20);
+        return new Custom(name, vals);
+    }
+
     static void applyValues(Context c, int[] vals) {
         SharedPreferences.Editor e = sp(c).edit();
         for (int i = 0; i < progress.length; i++) {
@@ -145,7 +212,7 @@ final class Prefs {
     }
 
     private static float[] map(int[] p) {
-        float[] v = new float[7];
+        float[] v = new float[COUNT];
         v[0] = p[0] / 100f;                 // sharpen 0..1
         v[1] = 0.6f + p[1] / 100f * 0.8f;   // contrast 0.6..1.4
         v[2] = p[2] / 100f * 2f;            // saturation 0..2
@@ -153,6 +220,8 @@ final class Prefs {
         v[4] = p[4] / 100f;                 // glow 0..1
         v[5] = p[5] / 100f;                 // vignette 0..1
         v[6] = 0.7f + p[6] / 100f * 0.6f;   // brightness 0.7..1.3
+        v[7] = (p[7] - 50) / 50f;           // shadows -1..1 (up = brighter dark areas)
+        v[8] = (p[8] - 50) / 50f;           // highlights -1..1 (down = softer bright areas)
         return v;
     }
 

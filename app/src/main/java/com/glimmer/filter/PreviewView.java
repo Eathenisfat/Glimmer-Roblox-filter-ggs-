@@ -20,7 +20,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Shows a sample scene: normal on the left, with the current filter on the right. */
 final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
-    private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f};
+    private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f};
     // Flips Y because bitmaps are uploaded top row first.
     private static final float[] FLIP = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
     private static final float[] QUAD = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
@@ -29,7 +29,7 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
     private volatile Bitmap pending;
     private final FloatBuffer quad;
     private int program, aPos, aTex, uMat, uTexel, uTex;
-    private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright;
+    private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright, uShadow, uHigh;
     private int texture;
     private int width = 1, height = 1;
 
@@ -68,6 +68,8 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         uGlow = GLES20.glGetUniformLocation(program, "uGlow");
         uVig = GLES20.glGetUniformLocation(program, "uVig");
         uBright = GLES20.glGetUniformLocation(program, "uBright");
+        uShadow = GLES20.glGetUniformLocation(program, "uShadow");
+        uHigh = GLES20.glGetUniformLocation(program, "uHigh");
 
         int[] t = new int[1];
         GLES20.glGenTextures(1, t, 0);
@@ -125,6 +127,8 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         GLES20.glUniform1f(uGlow, v[4]);
         GLES20.glUniform1f(uVig, v[5]);
         GLES20.glUniform1f(uBright, v[6]);
+        GLES20.glUniform1f(uShadow, v[7]);
+        GLES20.glUniform1f(uHigh, v[8]);
         quad.position(0);
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
         GLES20.glEnableVertexAttribArray(aPos);

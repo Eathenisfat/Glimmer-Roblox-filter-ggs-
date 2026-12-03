@@ -43,7 +43,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
           + "varying vec2 vUV;\n"
           + "uniform samplerExternalOES uTex;\n"
           + "uniform vec2 uTexel;\n"
-          + "uniform float uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright;\n"
+          + "uniform float uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright, uShadow, uHigh;\n"
           + "vec3 tap(vec2 o){ return texture2D(uTex, vTex + o * uTexel).rgb; }\n"
           + "void main(){\n"
           + "  vec3 c = tap(vec2(0.0));\n"
@@ -70,6 +70,9 @@ final class GlRenderer implements GLSurfaceView.Renderer {
           + "    c += g * 0.125 * uGlow * 1.6;\n"
           + "  }\n"
           + "  c.r += uWarm * 0.07; c.b -= uWarm * 0.07; c.g += uWarm * 0.015;\n"
+          + "  float tl = dot(clamp(c, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));\n"
+          + "  c += uShadow * 0.22 * (1.0 - smoothstep(0.0, 0.55, tl));\n"
+          + "  c += uHigh * 0.22 * smoothstep(0.45, 1.0, tl);\n"
           + "  c = (c - 0.5) * uContrast + 0.5;\n"
           + "  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
           + "  c = mix(vec3(l), c, uSat);\n"
@@ -88,7 +91,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
 
     /** Frames drawn so far; the HUD turns this into FPS. */
     static volatile int frames;
-    private final float[] eff = new float[7];
+    private final float[] eff = new float[Prefs.COUNT];
 
     /** Set to ask for one filtered screenshot; delivered to shotSink on the GL thread. */
     static volatile boolean shotRequested;
@@ -101,7 +104,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     private final float[] texMatrix = new float[16];
 
     private int program, aPos, aTex, uMat, uTexel, uTex;
-    private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright;
+    private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright, uShadow, uHigh;
     private int textureId;
     private SurfaceTexture surfaceTexture;
     private Surface surface;
@@ -129,6 +132,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         uGlow = GLES20.glGetUniformLocation(program, "uGlow");
         uVig = GLES20.glGetUniformLocation(program, "uVig");
         uBright = GLES20.glGetUniformLocation(program, "uBright");
+        uShadow = GLES20.glGetUniformLocation(program, "uShadow");
+        uHigh = GLES20.glGetUniformLocation(program, "uHigh");
 
         int[] tex = new int[1];
         GLES20.glGenTextures(1, tex, 0);
@@ -218,7 +223,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniform2f(uTexel, 1f / width, 1f / height);
 
         float[] v = Prefs.values;
-        System.arraycopy(v, 0, eff, 0, 7);
+        System.arraycopy(v, 0, eff, 0, Prefs.COUNT);
         if (Prefs.saver) {
             eff[0] *= Saver.sharpScale;
             eff[4] *= Saver.glowScale;
@@ -231,6 +236,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniform1f(uGlow, v[4]);
         GLES20.glUniform1f(uVig, v[5]);
         GLES20.glUniform1f(uBright, v[6]);
+        GLES20.glUniform1f(uShadow, v[7]);
+        GLES20.glUniform1f(uHigh, v[8]);
 
         quad.position(0);
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);

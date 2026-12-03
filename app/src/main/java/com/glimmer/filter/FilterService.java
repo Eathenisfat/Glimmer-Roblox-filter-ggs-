@@ -94,16 +94,19 @@ public class FilterService extends Service {
         projection.registerCallback(new MediaProjection.Callback() {
             @Override
             public void onStop() {
+                DebugLog.log("Android stopped the screen capture");
                 main.post(FilterService.this::shutdown);
             }
         }, main);
         instance = this;
+        DebugLog.log("Filter started (clips " + (Prefs.clip ? "on" : "off") + ")");
         if (Prefs.clip) {
             ClipRecorder cr = new ClipRecorder(Prefs.clipSecs);
             try {
                 cr.startAudio(this, projection);
             } catch (Exception e) {
                 Toast.makeText(this, "Clips will have no sound: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                DebugLog.log("Clip audio failed: " + e);
             }
             ClipRecorder.current = cr;
         }
@@ -140,6 +143,7 @@ public class FilterService extends Service {
     }
 
     private void shutdown() {
+        if (instance == this) DebugLog.log("Filter stopped");
         active = false;
         if (display != null) { display.release(); display = null; }
         if (projection != null) {
@@ -184,7 +188,8 @@ public class FilterService extends Service {
             long opened = FilterAccessibilityService.shadeOpenedUs;
             if (opened > 0) trimUs = Math.max(trimUs, nowUs - (opened - 1_000_000L));
         }
-        cr.save(this, Prefs.clipSecs, trimUs, this::toast);
+        DebugLog.log("Clip requested" + (fromNotification ? " from notification/tile" : ""));
+        cr.save(this, Prefs.clipSecs, trimUs, msg -> { DebugLog.log("Clip: " + msg); toast(msg); });
     }
 
     void shotNow() {
@@ -202,6 +207,7 @@ public class FilterService extends Service {
                 MediaOut.publish(this, uri);
                 toast("Screenshot saved to Pictures/Glimmer");
             } catch (Exception e) {
+                DebugLog.log("Screenshot save failed: " + e);
                 MediaOut.discard(this, uri);
                 toast("Couldn't save the screenshot.");
             }

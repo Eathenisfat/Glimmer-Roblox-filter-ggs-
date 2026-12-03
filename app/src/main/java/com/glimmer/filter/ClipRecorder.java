@@ -179,6 +179,7 @@ final class ClipRecorder {
             vThread.start();
             videoSurface = vInput;
         } catch (Exception e) {
+            DebugLog.log("Clip video encoder failed (" + w + "x" + h + "): " + e);
             fail();
         }
     }

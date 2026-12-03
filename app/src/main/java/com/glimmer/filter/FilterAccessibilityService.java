@@ -67,7 +67,9 @@ public class FilterAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        DebugLog.init(this);
         Prefs.load(this);
+        DebugLog.log("Accessibility service connected");
     }
 
     @Override
@@ -107,9 +109,14 @@ public class FilterAccessibilityService extends AccessibilityService {
             // Polling is noisy: act only when the same new answer comes twice in a row.
             int f = front ? 1 : 0, s2 = shade ? 1 : 0;
             if (f == pendFront && s2 == pendShade) pendCount++; else { pendFront = f; pendShade = s2; pendCount = 1; }
-            if (pendCount < 2) return;
+            if (pendCount < 2) {
+                DebugLog.log("poll saw " + p + " (waiting for a 2nd match)");
+                return;
+            }
         }
         pendCount = 0;
+        DebugLog.log((fromPoll ? "poll" : "event") + " " + p + " -> roblox " + (front ? "IN FRONT" : "not in front")
+                + (shade ? ", notification bar open" : "") + " => filter " + ((front && !shade) ? "SHOWN" : "HIDDEN"));
         if (shade && !shadeOpen) shadeOpenedUs = System.nanoTime() / 1000;
         if (!shade) shadeOpenedUs = 0;
         robloxInFront = front;
@@ -149,6 +156,17 @@ public class FilterAccessibilityService extends AccessibilityService {
             }));
             glView.setRenderer(renderer);
             glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+            final float scale = Prefs.QUALITY_SCALE[Prefs.quality];
+            if (scale < 1f) {
+                // Draw at a lower resolution; the screen stretches it back up. Less work for the GPU.
+                glView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                    int w = r - l, h = b - t;
+                    if (w <= 0 || h <= 0 || (w == or - ol && h == ob - ot)) return;
+                    glView.getHolder().setFixedSize(Math.max(1, Math.round(w * scale)),
+                            Math.max(1, Math.round(h * scale)));
+                });
+            }
+            DebugLog.log("Overlay started, quality " + Prefs.QUALITY_NAMES[Prefs.quality]);
 
             params = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
@@ -174,6 +192,7 @@ public class FilterAccessibilityService extends AccessibilityService {
 
     void stopOverlay() {
         main.post(() -> {
+            if (glView != null) DebugLog.log("Overlay stopped");
             if (glView != null && wm != null) {
                 try { wm.removeView(glView); } catch (RuntimeException ignored) {}
             }
