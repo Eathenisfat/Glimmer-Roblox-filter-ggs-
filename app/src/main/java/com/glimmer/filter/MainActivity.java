@@ -1,0 +1,175 @@
+package com.glimmer.filter;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.media.projection.MediaProjectionConfig;
+import android.media.projection.MediaProjectionManager;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+public class MainActivity extends Activity {
+
+    private static final int REQ_CAPTURE = 100;
+
+    private final SeekBar[] bars = new SeekBar[Prefs.NAMES.length];
+    private TextView status;
+    private Button startStop;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Prefs.load(this);
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(28), dp(20), dp(28));
+
+        root.addView(text("Glimmer", 28, Color.WHITE, true));
+        root.addView(text("Shader-style filters for Roblox on your phone. "
+                + "Works by filtering the final picture, so it can't add real shadows or reflections.",
+                14, 0xFFBBBBBB, false));
+
+        status = text("", 14, 0xFFFFD166, false);
+        status.setPadding(0, dp(16), 0, dp(8));
+        root.addView(status);
+
+        Button a11y = button("1. Enable accessibility service");
+        a11y.setOnClickListener(v -> {
+            Toast.makeText(this, "Find \"Glimmer filter overlay\" and turn it on", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        });
+        root.addView(a11y);
+        root.addView(text("If it's greyed out: Settings > Apps > Glimmer > ⋮ menu > "
+                + "\"Allow restricted settings\", then try again.", 12, 0xFF999999, false));
+
+        startStop = button("2. Start filter");
+        startStop.setOnClickListener(v -> toggle());
+        root.addView(startStop);
+        root.addView(text("Open Roblox first. When Android asks, choose \"A single app\" and pick Roblox. "
+                + "Then switch to Roblox; the filter turns on and off by itself.",
+                12, 0xFF999999, false));
+
+        root.addView(text("Presets", 18, Color.WHITE, true));
+        LinearLayout presets = new LinearLayout(this);
+        presets.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < Prefs.PRESET_NAMES.length; i++) {
+            final int idx = i;
+            Button p = button(Prefs.PRESET_NAMES[i]);
+            p.setAllCaps(false);
+            p.setPadding(0, 0, 0, 0);
+            p.setOnClickListener(v -> {
+                Prefs.applyPreset(this, idx);
+                syncBars();
+            });
+            presets.addView(p, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        root.addView(presets);
+
+        root.addView(text("Fine tune", 18, Color.WHITE, true));
+        for (int i = 0; i < Prefs.NAMES.length; i++) {
+            final int idx = i;
+            root.addView(text(Prefs.NAMES[i], 14, 0xFFDDDDDD, false));
+            SeekBar bar = new SeekBar(this);
+            bar.setMax(100);
+            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                    if (fromUser) Prefs.set(MainActivity.this, idx, p);
+                }
+                @Override public void onStartTrackingTouch(SeekBar s) {}
+                @Override public void onStopTrackingTouch(SeekBar s) {}
+            });
+            bars[i] = bar;
+            root.addView(bar);
+        }
+        root.addView(text("Tip: if it gets laggy or hot, lower Glow first (it's the most expensive), "
+                + "then Sharpen, or set everything to Off.", 12, 0xFF999999, false));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(0xFF15151C);
+        sv.addView(root);
+        setContentView(sv);
+        syncBars();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refresh();
+    }
+
+    private void toggle() {
+        if (FilterService.isRunning()) {
+            startService(new Intent(this, FilterService.class).setAction(FilterService.ACTION_STOP));
+            startStop.postDelayed(this::refresh, 300);
+            return;
+        }
+        if (FilterAccessibilityService.instance == null) {
+            Toast.makeText(this, "Enable the accessibility service first (step 1).", Toast.LENGTH_LONG).show();
+            return;
+        }
+        MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
+        startActivityForResult(
+                mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice()),
+                REQ_CAPTURE);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (req == REQ_CAPTURE && result == RESULT_OK && data != null) {
+            Intent i = new Intent(this, FilterService.class)
+                    .setAction(FilterService.ACTION_START)
+                    .putExtra(FilterService.EXTRA_RESULT_CODE, result)
+                    .putExtra(FilterService.EXTRA_DATA, data);
+            startForegroundService(i);
+            startStop.postDelayed(this::refresh, 500);
+        }
+    }
+
+    private void refresh() {
+        boolean a11yOn = FilterAccessibilityService.instance != null;
+        boolean running = FilterService.isRunning();
+        status.setText("Accessibility service: " + (a11yOn ? "on" : "off")
+                + "\nFilter: " + (running ? "running" : "stopped"));
+        startStop.setText(running ? "Stop filter" : "2. Start filter");
+    }
+
+    private void syncBars() {
+        for (int i = 0; i < bars.length; i++) bars[i].setProgress(Prefs.progress[i]);
+    }
+
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
+                getResources().getDisplayMetrics());
+    }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setPadding(0, dp(10), 0, dp(4));
+        if (bold) t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
+        return t;
+    }
+
+    private Button button(String s) {
+        Button bt = new Button(this);
+        bt.setText(s);
+        bt.setGravity(Gravity.CENTER);
+        bt.setVisibility(View.VISIBLE);
+        return bt;
+    }
+}

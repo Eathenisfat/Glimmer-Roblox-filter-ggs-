@@ -1,0 +1,213 @@
+package com.glimmer.filter;
+
+import android.graphics.SurfaceTexture;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
+import android.opengl.GLSurfaceView;
+import android.view.Surface;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+/** Draws the captured frames through the filter shader. */
+final class GlRenderer implements GLSurfaceView.Renderer {
+
+    interface Callback {
+        /** Called on the GL thread when the capture target is ready or resized. */
+        void onSurface(Surface surface, int width, int height);
+    }
+
+    private static final String VERT =
+            "attribute vec2 aPos;\n"
+          + "attribute vec2 aTex;\n"
+          + "uniform mat4 uMat;\n"
+          + "varying vec2 vTex;\n"
+          + "varying vec2 vUV;\n"
+          + "void main(){\n"
+          + "  gl_Position = vec4(aPos, 0.0, 1.0);\n"
+          + "  vTex = (uMat * vec4(aTex, 0.0, 1.0)).xy;\n"
+          + "  vUV = aTex;\n"
+          + "}\n";
+
+    private static final String FRAG =
+            "#extension GL_OES_EGL_image_external : require\n"
+          + "precision mediump float;\n"
+          + "varying vec2 vTex;\n"
+          + "varying vec2 vUV;\n"
+          + "uniform samplerExternalOES uTex;\n"
+          + "uniform vec2 uTexel;\n"
+          + "uniform float uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright;\n"
+          + "vec3 tap(vec2 o){ return texture2D(uTex, vTex + o * uTexel).rgb; }\n"
+          + "void main(){\n"
+          + "  vec3 c = tap(vec2(0.0));\n"
+          + "  if (uSharpen > 0.001) {\n"
+          + "    vec3 n = tap(vec2(0.0,-1.0)); vec3 s = tap(vec2(0.0,1.0));\n"
+          + "    vec3 w = tap(vec2(-1.0,0.0)); vec3 e = tap(vec2(1.0,0.0));\n"
+          + "    vec3 mn = min(c, min(min(n,w), min(e,s)));\n"
+          + "    vec3 mx = max(c, max(max(n,w), max(e,s)));\n"
+          + "    vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.0001)), 0.0, 1.0));\n"
+          + "    vec3 wgt = amp * (-1.0 / mix(8.0, 5.0, uSharpen));\n"
+          + "    vec3 sh = (c + (n + s + w + e) * wgt) / (1.0 + 4.0 * wgt);\n"
+          + "    c = mix(c, sh, uSharpen);\n"
+          + "  }\n"
+          + "  if (uGlow > 0.001) {\n"
+          + "    vec3 g = vec3(0.0);\n"
+          + "    g += max(tap(vec2( 5.0, 0.0)) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2(-5.0, 0.0)) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 0.0, 5.0)) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 0.0,-5.0)) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 3.5, 3.5)) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2(-3.5, 3.5)) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 3.5,-3.5)) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2(-3.5,-3.5)) - 0.65, 0.0);\n"
+          + "    c += g * 0.125 * uGlow * 1.6;\n"
+          + "  }\n"
+          + "  c.r += uWarm * 0.07; c.b -= uWarm * 0.07; c.g += uWarm * 0.015;\n"
+          + "  c = (c - 0.5) * uContrast + 0.5;\n"
+          + "  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
+          + "  c = mix(vec3(l), c, uSat);\n"
+          + "  c *= uBright;\n"
+          + "  float d = length((vUV - 0.5) * vec2(1.25, 1.0));\n"
+          + "  c *= 1.0 - uVig * smoothstep(0.35, 0.85, d);\n"
+          + "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);\n"
+          + "}\n";
+
+    private static final float[] QUAD = {
+            // x, y, u, v
+            -1f, -1f, 0f, 0f,
+             1f, -1f, 1f, 0f,
+            -1f,  1f, 0f, 1f,
+             1f,  1f, 1f, 1f};
+
+    private final GLSurfaceView view;
+    private final Callback callback;
+    private final FloatBuffer quad;
+    private final float[] texMatrix = new float[16];
+
+    private int program, aPos, aTex, uMat, uTexel, uTex;
+    private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright;
+    private int textureId;
+    private SurfaceTexture surfaceTexture;
+    private Surface surface;
+    private int width = 1, height = 1;
+
+    GlRenderer(GLSurfaceView view, Callback callback) {
+        this.view = view;
+        this.callback = callback;
+        quad = ByteBuffer.allocateDirect(QUAD.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        quad.put(QUAD).position(0);
+    }
+
+    @Override
+    public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        program = link(compile(GLES20.GL_VERTEX_SHADER, VERT), compile(GLES20.GL_FRAGMENT_SHADER, FRAG));
+        aPos = GLES20.glGetAttribLocation(program, "aPos");
+        aTex = GLES20.glGetAttribLocation(program, "aTex");
+        uMat = GLES20.glGetUniformLocation(program, "uMat");
+        uTexel = GLES20.glGetUniformLocation(program, "uTexel");
+        uTex = GLES20.glGetUniformLocation(program, "uTex");
+        uSharpen = GLES20.glGetUniformLocation(program, "uSharpen");
+        uContrast = GLES20.glGetUniformLocation(program, "uContrast");
+        uSat = GLES20.glGetUniformLocation(program, "uSat");
+        uWarm = GLES20.glGetUniformLocation(program, "uWarm");
+        uGlow = GLES20.glGetUniformLocation(program, "uGlow");
+        uVig = GLES20.glGetUniformLocation(program, "uVig");
+        uBright = GLES20.glGetUniformLocation(program, "uBright");
+
+        int[] tex = new int[1];
+        GLES20.glGenTextures(1, tex, 0);
+        textureId = tex[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+
+        surfaceTexture = new SurfaceTexture(textureId);
+        surfaceTexture.setOnFrameAvailableListener(t -> view.requestRender());
+        surface = new Surface(surfaceTexture);
+    }
+
+    @Override
+    public void onSurfaceChanged(GL10 gl, int w, int h) {
+        width = Math.max(1, w);
+        height = Math.max(1, h);
+        GLES20.glViewport(0, 0, width, height);
+        surfaceTexture.setDefaultBufferSize(width, height);
+        callback.onSurface(surface, width, height);
+    }
+
+    @Override
+    public void onDrawFrame(GL10 gl) {
+        try {
+            surfaceTexture.updateTexImage();
+        } catch (RuntimeException e) {
+            return; // no frame yet
+        }
+        surfaceTexture.getTransformMatrix(texMatrix);
+
+        GLES20.glUseProgram(program);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
+        GLES20.glUniform1i(uTex, 0);
+        GLES20.glUniformMatrix4fv(uMat, 1, false, texMatrix, 0);
+        GLES20.glUniform2f(uTexel, 1f / width, 1f / height);
+
+        float[] v = Prefs.values;
+        GLES20.glUniform1f(uSharpen, v[0]);
+        GLES20.glUniform1f(uContrast, v[1]);
+        GLES20.glUniform1f(uSat, v[2]);
+        GLES20.glUniform1f(uWarm, v[3]);
+        GLES20.glUniform1f(uGlow, v[4]);
+        GLES20.glUniform1f(uVig, v[5]);
+        GLES20.glUniform1f(uBright, v[6]);
+
+        quad.position(0);
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
+        GLES20.glEnableVertexAttribArray(aPos);
+        quad.position(2);
+        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quad);
+        GLES20.glEnableVertexAttribArray(aTex);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    void release() {
+        if (surface != null) surface.release();
+        if (surfaceTexture != null) surfaceTexture.release();
+        surface = null;
+        surfaceTexture = null;
+    }
+
+    private static int compile(int type, String src) {
+        int s = GLES20.glCreateShader(type);
+        GLES20.glShaderSource(s, src);
+        GLES20.glCompileShader(s);
+        int[] ok = new int[1];
+        GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0);
+        if (ok[0] == 0) {
+            String log = GLES20.glGetShaderInfoLog(s);
+            GLES20.glDeleteShader(s);
+            throw new RuntimeException("Shader compile failed: " + log);
+        }
+        return s;
+    }
+
+    private static int link(int vs, int fs) {
+        int p = GLES20.glCreateProgram();
+        GLES20.glAttachShader(p, vs);
+        GLES20.glAttachShader(p, fs);
+        GLES20.glLinkProgram(p);
+        int[] ok = new int[1];
+        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) {
+            String log = GLES20.glGetProgramInfoLog(p);
+            GLES20.glDeleteProgram(p);
+            throw new RuntimeException("Program link failed: " + log);
+        }
+        return p;
+    }
+}
