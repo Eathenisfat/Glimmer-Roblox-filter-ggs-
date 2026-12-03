@@ -147,7 +147,7 @@ public class FilterService extends Service {
             }
             ClipRecorder.current = cr;
         }
-        GlRenderer.shotSink = this::saveScreenshot;
+        GlRenderer.shotSink = this::saveScreenshots;
         Saver.start(this);
         a11y.startOverlay();
         return START_NOT_STICKY;
@@ -231,7 +231,11 @@ public class FilterService extends Service {
             if (opened > 0) trimUs = Math.max(trimUs, nowUs - (opened - 1_000_000L));
         }
         DebugLog.log("Clip requested" + (fromNotification ? " from notification/tile" : ""));
-        cr.save(this, Prefs.clipSecs, trimUs, msg -> { DebugLog.log("Clip: " + msg); toast(msg); });
+        cr.save(this, Prefs.clipSecs, trimUs, (ok, msg) -> {
+            DebugLog.log("Clip: " + msg);
+            toast(msg);
+            if (ok) Feedback.saved(this, true);
+        });
     }
 
     void shotNow() {
@@ -240,21 +244,37 @@ public class FilterService extends Service {
         if (a != null) a.requestShot();
     }
 
-    private void saveScreenshot(android.graphics.Bitmap bmp) {
+    /** @param raw the same frame without the filter, or null if that option is off. */
+    private void saveScreenshots(android.graphics.Bitmap filtered, android.graphics.Bitmap raw) {
         new Thread(() -> {
-            android.net.Uri uri = MediaOut.createImage(this);
-            if (uri == null) { toast("Couldn't save the screenshot."); bmp.recycle(); return; }
-            try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
-                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, os);
-                MediaOut.publish(this, uri);
-                toast("Screenshot saved to Pictures/Glimmer");
-            } catch (Exception e) {
-                DebugLog.log("Screenshot save failed: " + e);
-                MediaOut.discard(this, uri);
+            boolean ok = saveImage(filtered, "");
+            if (raw != null) ok &= saveImage(raw, "_original");
+            if (ok) {
+                toast(raw != null ? "Saved filtered + original to Pictures/Glimmer"
+                        : "Screenshot saved to Pictures/Glimmer");
+                Feedback.saved(this, false);
+            } else {
                 toast("Couldn't save the screenshot.");
             }
-            bmp.recycle();
         }, "glimmer-shot").start();
+    }
+
+    private boolean saveImage(android.graphics.Bitmap bmp, String suffix) {
+        android.net.Uri uri = MediaOut.createImage(this, suffix);
+        if (uri == null) { bmp.recycle(); return false; }
+        boolean ok = false;
+        try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, os);
+            ok = true;
+        } catch (Exception e) {
+            DebugLog.log("Screenshot save failed: " + e);
+        }
+        if (ok) {
+            try { MediaOut.publish(this, uri); } catch (RuntimeException e) { ok = false; }
+        }
+        if (!ok) MediaOut.discard(this, uri);
+        bmp.recycle();
+        return ok;
     }
 
     private void toast(String msg) {

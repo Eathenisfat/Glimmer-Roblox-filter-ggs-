@@ -232,6 +232,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             params.alpha = 0f; // hidden until Roblox is in front
             wm.addView(glView, params);
             playedMs = 0;
+            Sessions.begin();
             addHud();
             addControls();
             main.removeCallbacks(poll);
@@ -242,7 +243,10 @@ public class FilterAccessibilityService extends AccessibilityService {
 
     void stopOverlay() {
         main.post(() -> {
-            if (glView != null) DebugLog.log("Overlay stopped");
+            if (glView != null) {
+                DebugLog.log("Overlay stopped");
+                Sessions.end(this);
+            }
             if (glView != null && wm != null) {
                 try { wm.removeView(glView); } catch (RuntimeException ignored) {}
             }
@@ -277,9 +281,7 @@ public class FilterAccessibilityService extends AccessibilityService {
     private void addHud() {
         hudView = new TextView(this);
         hudView.setTextColor(Color.WHITE);
-        hudView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         hudView.setTypeface(Typeface.MONOSPACE);
-        hudView.setBackgroundColor(0x99000000);
         int pad = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 5,
                 getResources().getDisplayMetrics());
         hudView.setPadding(pad * 2, pad, pad * 2, pad);
@@ -291,10 +293,11 @@ public class FilterAccessibilityService extends AccessibilityService {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        hudParams.gravity = Gravity.TOP | Gravity.END;
         hudParams.x = pad * 3;
         hudParams.y = pad * 2;
         hudParams.alpha = 0f;
+        hudLook = -1;
+        applyHudLook();
         wm.addView(hudView, hudParams);
         hudLastTick = System.currentTimeMillis();
         hudLastFrames = GlRenderer.frames;
@@ -349,15 +352,38 @@ public class FilterAccessibilityService extends AccessibilityService {
         return t;
     }
 
+    /** Position, text size and background from the settings; only touches the window if they changed. */
+    private int hudLook = -1;
+
+    private boolean applyHudLook() {
+        int look = Prefs.hudPos * 10000 + Prefs.hudSize * 1000 + Prefs.hudBg;
+        if (look == hudLook) return false;
+        hudLook = look;
+        int pos = Prefs.hudPos;
+        hudParams.gravity = (pos < 2 ? Gravity.TOP : Gravity.BOTTOM)
+                | (pos % 2 == 0 ? Gravity.START : Gravity.END);
+        hudView.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.HUD_SIZE_SP[Prefs.hudSize]);
+        int a = Math.round(Prefs.hudBg / 100f * 255);
+        hudView.setBackgroundColor(a << 24);
+        return true;
+    }
+
+    private static boolean anyHudItem() {
+        for (boolean b : Prefs.hudItem) if (b) return true;
+        return false;
+    }
+
     private void updateHudVisibility() {
         if (controls != null) {
             controls.setVisibility((robloxInFront && !shadeOpen) ? android.view.View.VISIBLE : android.view.View.GONE);
         }
+        // Ping runs whenever you're playing (not only with the overlay on) so the
+        // after-game graph has it too.
+        if (robloxInFront && !shadeOpen) Pinger.start(); else Pinger.stop();
         if (hudView == null) return;
-        boolean show = robloxInFront && !shadeOpen && Prefs.hud;
+        boolean show = robloxInFront && !shadeOpen && Prefs.hud && anyHudItem();
         hudParams.alpha = show ? 1f : 0f;
         try { wm.updateViewLayout(hudView, hudParams); } catch (RuntimeException ignored) {}
-        if (show) Pinger.start(); else Pinger.stop();
     }
 
     private void updateHud() {
@@ -369,19 +395,29 @@ public class FilterAccessibilityService extends AccessibilityService {
         if (dt > 0) hudFps = Math.round((fr - hudLastFrames) * 1000f / dt);
         hudLastFrames = fr;
         Saver.onFps(robloxInFront, hudFps);
+        if (robloxInFront && !shadeOpen) Sessions.sample(hudFps, Pinger.lastMs);
 
-        boolean show = robloxInFront && !shadeOpen && Prefs.hud;
+        boolean show = robloxInFront && !shadeOpen && Prefs.hud && anyHudItem();
         if (hudParams != null && (hudParams.alpha > 0f) != show) updateHudVisibility();
         if (!show) return;
+        if (applyHudLook()) {
+            try { wm.updateViewLayout(hudView, hudParams); } catch (RuntimeException ignored) {}
+        }
 
         int ping = Pinger.lastMs;
         long secs = playedMs / 1000;
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        if (Prefs.hudItem[0]) parts.add("Ping " + (ping < 0 ? "--" : ping + "ms"));
+        if (Prefs.hudItem[1]) parts.add("FPS " + hudFps);
+        if (Prefs.hudItem[2]) parts.add(Saver.batteryPct < 0 ? "--%" : Saver.batteryPct + "%");
+        if (Prefs.hudItem[3]) parts.add(String.format(java.util.Locale.US, "%.1f\u00B0C", Saver.batteryTempC));
+        if (Prefs.hudItem[4]) parts.add(String.format(java.util.Locale.US, "%d:%02d:%02d",
+                secs / 3600, (secs / 60) % 60, secs % 60));
         StringBuilder sb = new StringBuilder();
-        sb.append("Ping ").append(ping < 0 ? "--" : ping + "ms");
-        sb.append("  FPS ").append(hudFps);
-        sb.append("\n").append(Saver.batteryPct < 0 ? "--" : Saver.batteryPct + "%");
-        sb.append("  ").append(String.format("%.1f", Saver.batteryTempC)).append("\u00B0C");
-        sb.append("  ").append(String.format("%d:%02d:%02d", secs / 3600, (secs / 60) % 60, secs % 60));
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) sb.append(i % 3 == 0 ? "\n" : "  "); // three per line
+            sb.append(parts.get(i));
+        }
         if (Prefs.saver && !Saver.reason.isEmpty()) sb.append("\nSaver: ").append(Saver.reason);
         hudView.setText(sb.toString());
     }

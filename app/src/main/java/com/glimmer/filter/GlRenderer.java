@@ -11,7 +11,7 @@ import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
@@ -95,7 +95,10 @@ final class GlRenderer implements GLSurfaceView.Renderer {
 
     /** Set to ask for one filtered screenshot; delivered to shotSink on the GL thread. */
     static volatile boolean shotRequested;
-    static volatile Consumer<Bitmap> shotSink;
+    /** Gets (filtered, original-or-null). */
+    static volatile BiConsumer<Bitmap, Bitmap> shotSink;
+    private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f};
+    private long lastEncNs;
     private final EglOutput eglOut = new EglOutput();
 
     private final GLSurfaceView view;
@@ -170,23 +173,41 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         }
         surfaceTexture.getTransformMatrix(texMatrix);
 
-        drawScene();
-        frames++;
-
         if (shotRequested) {
             shotRequested = false;
-            grabScreenshot();
+            // Draw the plain frame first (if wanted), read it, then the filtered one on top.
+            Bitmap raw = null;
+            if (Prefs.rawShot) {
+                drawScene(true);
+                raw = readPixels();
+            }
+            drawScene(false);
+            Bitmap filtered = readPixels();
+            BiConsumer<Bitmap, Bitmap> sink = shotSink;
+            if (sink != null) sink.accept(filtered, raw);
+            else { filtered.recycle(); if (raw != null) raw.recycle(); }
+        } else {
+            drawScene(false);
         }
+        frames++;
 
         ClipRecorder cr = ClipRecorder.current;
         Surface vs = cr != null ? cr.videoSurface : null;
-        if (vs != null && vs.isValid()) {
+        long ts = surfaceTexture.getTimestamp();
+        // Keep clips at the chosen FPS: skip frames that come too soon after the last one kept
+        // (30 FPS clips, and 60 FPS clips on 90/120 Hz screens).
+        boolean dueForClip = cr == null
+                || ts - lastEncNs >= 1_000_000_000L / cr.fps - 4_000_000L || ts < lastEncNs;
+        if (vs != null && vs.isValid() && !dueForClip) {
+            // keep the encoder surface as it is; just don't send this frame
+        } else if (vs != null && vs.isValid()) {
+            lastEncNs = ts;
             try {
                 if (eglOut.ensure(vs)) {
                     eglOut.begin();
                     GLES20.glViewport(0, 0, cr.encW, cr.encH);
-                    drawScene();
-                    eglOut.end(surfaceTexture.getTimestamp());
+                    drawScene(false);
+                    eglOut.end(ts);
                     GLES20.glViewport(0, 0, width, height);
                 } else {
                     cr.fail();
@@ -199,9 +220,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         }
     }
 
-    private void grabScreenshot() {
-        Consumer<Bitmap> sink = shotSink;
-        if (sink == null) return;
+    private Bitmap readPixels() {
         ByteBuffer px = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
         GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
         Bitmap raw = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
@@ -211,10 +230,10 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         flip.preScale(1f, -1f);
         Bitmap out = Bitmap.createBitmap(raw, 0, 0, width, height, flip, false);
         raw.recycle();
-        sink.accept(out);
+        return out;
     }
 
-    private void drawScene() {
+    private void drawScene(boolean neutral) {
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
@@ -222,9 +241,9 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniformMatrix4fv(uMat, 1, false, texMatrix, 0);
         GLES20.glUniform2f(uTexel, 1f / width, 1f / height);
 
-        float[] v = Prefs.values;
+        float[] v = neutral ? NEUTRAL : Prefs.values;
         System.arraycopy(v, 0, eff, 0, Prefs.COUNT);
-        if (Prefs.saver) {
+        if (Prefs.saver && !neutral) {
             eff[0] *= Saver.sharpScale;
             eff[4] *= Saver.glowScale;
         }

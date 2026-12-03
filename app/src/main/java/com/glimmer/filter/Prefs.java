@@ -24,6 +24,28 @@ final class Prefs {
     static final float[] QUALITY_SCALE = {1f, 0.85f, 0.7f, 0.5f};
     static volatile int quality = 0;
 
+    // Clip quality
+    static final String[] CLIP_RES_NAMES = {"720p", "1080p"};
+    static final int[] CLIP_RES_MAX = {1280, 1920};
+    static final int[] CLIP_FPS = {30, 60};
+    static volatile int clipRes = 0;      // index into CLIP_RES_*
+    static volatile int clipFpsIdx = 1;   // index into CLIP_FPS
+
+    // Save feedback and extra screenshot
+    static volatile boolean vibrate = true;
+    static volatile boolean sound = false;
+    static volatile boolean rawShot = false;
+
+    // Stats overlay layout
+    static final String[] HUD_ITEMS = {"Ping", "FPS", "Battery", "Temperature", "Time played"};
+    static final boolean[] hudItem = {true, true, true, true, true};
+    static final String[] HUD_POS_NAMES = {"Top left", "Top right", "Bottom left", "Bottom right"};
+    static volatile int hudPos = 1;
+    static final String[] HUD_SIZE_NAMES = {"Small", "Medium", "Large"};
+    static final int[] HUD_SIZE_SP = {9, 11, 14};
+    static volatile int hudSize = 1;
+    static volatile int hudBg = 60; // background darkness 0..100
+
     static volatile boolean saver = true;
     static volatile boolean hud = true;
     static volatile boolean clip = false;
@@ -52,6 +74,15 @@ final class Prefs {
         smart = s.getBoolean("smart", false);
         floatBtns = s.getBoolean("floatBtns", false);
         quality = Math.max(0, Math.min(QUALITY_NAMES.length - 1, s.getInt("quality", 0)));
+        clipRes = Math.max(0, Math.min(1, s.getInt("clipRes", 0)));
+        clipFpsIdx = Math.max(0, Math.min(1, s.getInt("clipFps", 1)));
+        vibrate = s.getBoolean("vibrate", true);
+        sound = s.getBoolean("sound", false);
+        rawShot = s.getBoolean("rawShot", false);
+        for (int i = 0; i < hudItem.length; i++) hudItem[i] = s.getBoolean("hudItem" + i, true);
+        hudPos = Math.max(0, Math.min(3, s.getInt("hudPos", 1)));
+        hudSize = Math.max(0, Math.min(2, s.getInt("hudSize", 1)));
+        hudBg = Math.max(0, Math.min(100, s.getInt("hudBg", 60)));
         values = map(progress);
     }
 
@@ -85,6 +116,30 @@ final class Prefs {
     static void setSmart(Context c, boolean v) {
         smart = v;
         sp(c).edit().putBoolean("smart", v).apply();
+    }
+
+    static void setInt(Context c, String key, int v) {
+        switch (key) {
+            case "clipRes": clipRes = v; break;
+            case "clipFps": clipFpsIdx = v; break;
+            case "hudPos": hudPos = v; break;
+            case "hudSize": hudSize = v; break;
+            case "hudBg": hudBg = v; break;
+            default: return;
+        }
+        sp(c).edit().putInt(key, v).apply();
+    }
+
+    static void setBool(Context c, String key, boolean v) {
+        switch (key) {
+            case "vibrate": vibrate = v; break;
+            case "sound": sound = v; break;
+            case "rawShot": rawShot = v; break;
+            default:
+                if (!key.startsWith("hudItem")) return;
+                hudItem[Integer.parseInt(key.substring(7))] = v;
+        }
+        sp(c).edit().putBoolean(key, v).apply();
     }
 
     static void setQuality(Context c, int v) {

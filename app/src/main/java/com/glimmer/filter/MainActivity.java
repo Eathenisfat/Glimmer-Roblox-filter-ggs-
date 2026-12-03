@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
     private TextView status;
     private Button startStop;
     private LinearLayout customBox;
+    private LinearLayout sessionBox;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -165,6 +166,66 @@ public class MainActivity extends Activity {
                 + "and drag them in. Changes to these options apply the next "
                 + "time you start the filter. Clips are kept in memory and include the filter; "
                 + "the audio is Roblox's sound only.", 12, 0xFF999999, false));
+
+        root.addView(text("Clip quality", 14, 0xFFDDDDDD, false));
+        root.addView(radioRow(Prefs.CLIP_RES_NAMES, Prefs.clipRes, i -> Prefs.setInt(this, "clipRes", i)));
+        root.addView(radioRow(new String[]{"30 FPS", "60 FPS"}, Prefs.clipFpsIdx,
+                i -> Prefs.setInt(this, "clipFps", i)));
+        root.addView(text("1080p and 60 FPS look better but use more memory while playing. "
+                + "If Quality (below) is lowered, clips can't be sharper than that. "
+                + "Applies the next time you start the filter.", 12, 0xFF999999, false));
+        Button myClips = button("My clips");
+        myClips.setAllCaps(false);
+        myClips.setOnClickListener(v -> startActivity(new Intent(this, ClipsActivity.class)));
+        root.addView(myClips);
+
+        root.addView(check("Vibrate when a clip or screenshot saves", Prefs.vibrate,
+                on -> Prefs.setBool(this, "vibrate", on)));
+        root.addView(check("Play a sound when a clip or screenshot saves", Prefs.sound,
+                on -> Prefs.setBool(this, "sound", on)));
+        root.addView(check("Also save the screenshot without the filter", Prefs.rawShot,
+                on -> Prefs.setBool(this, "rawShot", on)));
+
+        root.addView(text("Stats overlay", 18, Color.WHITE, true));
+        root.addView(text("Show:", 14, 0xFFDDDDDD, false));
+        for (int i = 0; i < Prefs.HUD_ITEMS.length; i++) {
+            final int idx = i;
+            root.addView(check(Prefs.HUD_ITEMS[i], Prefs.hudItem[i],
+                    on -> Prefs.setBool(this, "hudItem" + idx, on)));
+        }
+        root.addView(text("Position", 14, 0xFFDDDDDD, false));
+        LinearLayout posA = radioRow(new String[]{Prefs.HUD_POS_NAMES[0], Prefs.HUD_POS_NAMES[1]},
+                -1, null);
+        LinearLayout posB = radioRow(new String[]{Prefs.HUD_POS_NAMES[2], Prefs.HUD_POS_NAMES[3]},
+                -1, null);
+        linkPositions((android.widget.RadioGroup) posA, (android.widget.RadioGroup) posB);
+        root.addView(posA);
+        root.addView(posB);
+        root.addView(text("Size", 14, 0xFFDDDDDD, false));
+        root.addView(radioRow(Prefs.HUD_SIZE_NAMES, Prefs.hudSize, i -> Prefs.setInt(this, "hudSize", i)));
+        root.addView(text("Background darkness", 14, 0xFFDDDDDD, false));
+        SeekBar bgBar = new SeekBar(this);
+        bgBar.setMax(100);
+        bgBar.setProgress(Prefs.hudBg);
+        bgBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (fromUser) Prefs.setInt(MainActivity.this, "hudBg", p);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        root.addView(bgBar);
+        root.addView(text("These change the overlay right away, even while playing. "
+                + "FPS here means how many new frames Glimmer drew each second, which follows Roblox's "
+                + "FPS but drops on still screens.", 12, 0xFF999999, false));
+
+        root.addView(text("Past sessions", 18, Color.WHITE, true));
+        sessionBox = new LinearLayout(this);
+        sessionBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(sessionBox);
+        root.addView(text("After each game (when you stop the filter) you get FPS and ping graphs. "
+                + "The last " + Sessions.KEEP + " are kept. Sessions under 20 seconds are skipped.",
+                12, 0xFF999999, false));
 
         root.addView(text("Presets", 18, Color.WHITE, true));
         LinearLayout presets = new LinearLayout(this);
@@ -331,6 +392,9 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        buildSessions();
+        // A game that just ended may still be saving; look again shortly.
+        startStop.postDelayed(this::buildSessions, 1500);
     }
 
     private void toggle() {
@@ -383,6 +447,105 @@ public class MainActivity extends Activity {
                 + "\nFilter: " + (running ? "running" : "stopped")
                 + (running && Prefs.saver && !Saver.reason.isEmpty() ? "\nSaver: " + Saver.reason : ""));
         startStop.setText(running ? "Stop filter" : "2. Start filter");
+    }
+
+    private CheckBox check(String label, boolean on, java.util.function.Consumer<Boolean> changed) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(label);
+        cb.setTextColor(0xFFDDDDDD);
+        cb.setChecked(on);
+        cb.setOnCheckedChangeListener((v, isOn) -> changed.accept(isOn));
+        return cb;
+    }
+
+    /** A row of radio buttons. @param picked index checked at the start, or -1. */
+    private android.widget.RadioGroup radioRow(String[] names, int picked,
+            java.util.function.IntConsumer changed) {
+        android.widget.RadioGroup g = new android.widget.RadioGroup(this);
+        g.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < names.length; i++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(names[i]);
+            rb.setTextColor(0xFFDDDDDD);
+            g.addView(rb, new android.widget.RadioGroup.LayoutParams(0, -2, 1f));
+            if (i == picked) rb.setChecked(true);
+        }
+        if (changed != null) {
+            g.setOnCheckedChangeListener((gr, id) -> {
+                int idx = gr.indexOfChild(gr.findViewById(id));
+                if (idx >= 0) changed.accept(idx);
+            });
+        }
+        return g;
+    }
+
+    /** Two rows (top, bottom) that act as one choice of four corners. */
+    private void linkPositions(android.widget.RadioGroup top, android.widget.RadioGroup bottom) {
+        int pos = Prefs.hudPos;
+        ((android.widget.RadioButton) (pos < 2 ? top : bottom).getChildAt(pos % 2)).setChecked(true);
+        final boolean[] busy = {false};
+        top.setOnCheckedChangeListener((g, id) -> {
+            if (busy[0] || id == -1) return;
+            busy[0] = true; bottom.clearCheck(); busy[0] = false;
+            Prefs.setInt(this, "hudPos", g.indexOfChild(g.findViewById(id)));
+        });
+        bottom.setOnCheckedChangeListener((g, id) -> {
+            if (busy[0] || id == -1) return;
+            busy[0] = true; top.clearCheck(); busy[0] = false;
+            Prefs.setInt(this, "hudPos", 2 + g.indexOfChild(g.findViewById(id)));
+        });
+    }
+
+    private void buildSessions() {
+        if (sessionBox == null) return;
+        new Thread(() -> {
+            java.util.List<Sessions.Session> all = Sessions.load(this);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                sessionBox.removeAllViews();
+                if (all.isEmpty()) {
+                    sessionBox.addView(text("None yet. Play with the filter on, then stop it.",
+                            12, 0xFF999999, false));
+                    return;
+                }
+                for (Sessions.Session s : all) {
+                    Button b = button(android.text.format.DateFormat.format("MMM d, h:mm a", s.startMs)
+                            + "  \u00B7  " + duration(s.secs) + "  \u00B7  " + Math.round(s.avgFps) + " FPS");
+                    b.setAllCaps(false);
+                    b.setOnClickListener(v -> showSession(s));
+                    sessionBox.addView(b);
+                }
+            });
+        }, "glimmer-sessions").start();
+    }
+
+    private static String duration(int secs) {
+        return secs >= 3600
+                ? String.format(java.util.Locale.US, "%d:%02d:%02d", secs / 3600, (secs / 60) % 60, secs % 60)
+                : String.format(java.util.Locale.US, "%d:%02d", secs / 60, secs % 60);
+    }
+
+    private void showSession(Sessions.Session s) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        box.addView(text("Played " + duration(s.secs), 14, Color.WHITE, true));
+        box.addView(text("FPS: average " + Math.round(s.avgFps) + ", low " + s.lowFps
+                + " (95% of the time it was at least this)", 13, 0xFF7CE38B, false));
+        box.addView(new GraphView(this, s.fps, 0xFF7CE38B, "FPS"), new LinearLayout.LayoutParams(-1, dp(120)));
+        box.addView(text(s.avgPing < 0 ? "Ping: no data"
+                : "Ping: average " + s.avgPing + " ms, worst " + s.maxPing + " ms", 13, 0xFFFFB454, false));
+        box.addView(new GraphView(this, s.ping, 0xFFFFB454, "ping"), new LinearLayout.LayoutParams(-1, dp(120)));
+        box.addView(text("Left = start of the session, right = end. Gaps in ping mean it couldn't reach Roblox "
+                + "or the notification bar was open.", 11, 0xFF999999, false));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(android.text.format.DateFormat.format("EEE MMM d, h:mm a", s.startMs))
+                .setView(sv)
+                .setPositiveButton("Close", null)
+                .show();
     }
 
     /** Rebuilds the "My presets" buttons, three per row. */

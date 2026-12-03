@@ -26,7 +26,7 @@ import java.util.ArrayList;
  */
 final class ClipRecorder {
 
-    interface Result { void done(String message); }
+    interface Result { void done(boolean saved, String message); }
 
     static volatile ClipRecorder current;
 
@@ -42,6 +42,9 @@ final class ClipRecorder {
     /** The encoder's input surface; the renderer draws into it. Null while unavailable. */
     volatile Surface videoSurface;
     volatile int encW, encH;
+    /** Frames per second written to clips (the renderer skips frames above this). */
+    final int fps = Prefs.CLIP_FPS[Prefs.clipFpsIdx];
+    private final int maxSide = Prefs.CLIP_RES_MAX[Prefs.clipRes];
     volatile boolean hasAudio;
 
     private final Object lock = new Object();
@@ -118,6 +121,7 @@ final class ClipRecorder {
         long frames = 0;
         long anchorUs = -1;
         long lastPts = -1;
+        double avgErr = 0;
         try {
             while (running) {
                 int n = rec.read(buf, 0, buf.length);
@@ -127,11 +131,14 @@ final class ClipRecorder {
                 long realUs = System.nanoTime() / 1000 - (long) (n / 4) * 1_000_000L / RATE;
                 if (anchorUs < 0) anchorUs = realUs;
                 long pts = anchorUs + frames * 1_000_000L / RATE;
-                // The sound card's clock and the phone's clock drift apart slowly. If the sound
-                // has slid more than 60 ms off the real time, snap it back so it stays in sync.
-                if (Math.abs(realUs - pts) > 60_000) {
-                    anchorUs = realUs - frames * 1_000_000L / RATE;
-                    pts = realUs;
+                // The sound card's clock and the phone's clock drift apart slowly. Track the
+                // average difference (so a single late read from a busy phone doesn't count) and
+                // nudge the sound back once it has steadily slid more than 50 ms.
+                avgErr = avgErr * 0.98 + (realUs - pts) * 0.02;
+                if (Math.abs(avgErr) > 50_000) {
+                    anchorUs += (long) avgErr;
+                    pts += (long) avgErr;
+                    avgErr = 0;
                 }
                 if (pts <= lastPts) pts = lastPts + 1;
                 frames += n / 4; // count the chunk even if it's dropped, so later sound stays in place
@@ -196,7 +203,7 @@ final class ClipRecorder {
     /** Called on the GL thread when the overlay size is known or changes. */
     synchronized void onSize(int srcW, int srcH) {
         if (!running) return;
-        float scale = Math.min(1f, 1280f / Math.max(srcW, srcH));
+        float scale = Math.min(1f, (float) maxSide / Math.max(srcW, srcH));
         int w = ((int) (srcW * scale)) & ~1;
         int h = ((int) (srcH * scale)) & ~1;
         if (venc != null && w == encW && h == encH) return;
@@ -204,8 +211,11 @@ final class ClipRecorder {
         try {
             MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            f.setInteger(MediaFormat.KEY_BIT_RATE, 5_000_000);
-            f.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
+            // Bigger and smoother clips need more data per second to stay sharp.
+            boolean big = maxSide > 1280;
+            int rate = big ? (fps > 30 ? 8_000_000 : 6_000_000) : (fps > 30 ? 5_000_000 : 3_500_000);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, rate);
+            f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
             MediaCodec c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -320,12 +330,14 @@ final class ClipRecorder {
         Context app = ctx.getApplicationContext();
         new Thread(() -> {
             String msg;
+            boolean ok = false;
             try {
                 msg = doSave(app, seconds, trimUs);
+                ok = msg.startsWith("Saved");
             } catch (Exception e) {
                 msg = "Couldn't save the clip: " + e.getMessage();
             }
-            cb.done(msg);
+            cb.done(ok, msg);
         }, "glimmer-clip").start();
     }
 
