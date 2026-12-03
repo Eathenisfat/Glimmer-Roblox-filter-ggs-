@@ -29,6 +29,7 @@ public class MainActivity extends Activity {
     private PreviewView preview;
     private TextView status;
     private Button startStop;
+    private LinearLayout customBox;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -178,6 +179,28 @@ public class MainActivity extends Activity {
         }
         root.addView(presets);
 
+        root.addView(text("My presets", 16, Color.WHITE, true));
+        customBox = new LinearLayout(this);
+        customBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(customBox);
+        Button save = button("+ Save current settings as preset");
+        save.setAllCaps(false);
+        save.setOnClickListener(v -> askName("New preset", "", name -> {
+            java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
+            if (list.size() >= Prefs.MAX_CUSTOM) {
+                Toast.makeText(this, "You can save up to " + Prefs.MAX_CUSTOM
+                        + " presets. Long-press one to delete it.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            list.add(new Prefs.Custom(name, Prefs.progress.clone()));
+            Prefs.saveCustom(this, list);
+            buildCustom();
+        }));
+        root.addView(save);
+        root.addView(text("Tap a preset to use it. Long-press one of yours to update, rename or delete it.",
+                12, 0xFF999999, false));
+        buildCustom();
+
         root.addView(text("Fine tune", 18, Color.WHITE, true));
         for (int i = 0; i < Prefs.NAMES.length; i++) {
             final int idx = i;
@@ -255,6 +278,98 @@ public class MainActivity extends Activity {
                 + "\nFilter: " + (running ? "running" : "stopped")
                 + (running && Prefs.saver && !Saver.reason.isEmpty() ? "\nSaver: " + Saver.reason : ""));
         startStop.setText(running ? "Stop filter" : "2. Start filter");
+    }
+
+    /** Rebuilds the "My presets" buttons, three per row. */
+    private void buildCustom() {
+        customBox.removeAllViews();
+        java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
+        if (list.isEmpty()) {
+            customBox.addView(text("None yet.", 12, 0xFF999999, false));
+            return;
+        }
+        LinearLayout row = null;
+        for (int i = 0; i < list.size(); i++) {
+            if (i % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                customBox.addView(row);
+            }
+            final int idx = i;
+            final Prefs.Custom p = list.get(i);
+            Button b = button(p.name);
+            b.setAllCaps(false);
+            b.setSingleLine(true);
+            b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            b.setOnClickListener(v -> {
+                Prefs.applyValues(this, p.v);
+                syncBars();
+                preview.requestRender();
+            });
+            b.setOnLongClickListener(v -> {
+                customMenu(idx);
+                return true;
+            });
+            row.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        // Pad the last row so buttons keep the same width.
+        int rest = (3 - list.size() % 3) % 3;
+        for (int k = 0; k < rest; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+    }
+
+    private void customMenu(int idx) {
+        java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
+        if (idx >= list.size()) return;
+        Prefs.Custom p = list.get(idx);
+        String[] items = {"Update with current settings", "Rename", "Delete"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(p.name)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        System.arraycopy(Prefs.progress, 0, p.v, 0, p.v.length);
+                        Prefs.saveCustom(this, list);
+                        Toast.makeText(this, "Updated \"" + p.name + "\"", Toast.LENGTH_SHORT).show();
+                    } else if (which == 1) {
+                        askName("Rename preset", p.name, name -> {
+                            p.name = name;
+                            Prefs.saveCustom(this, list);
+                            buildCustom();
+                        });
+                    } else {
+                        new android.app.AlertDialog.Builder(this)
+                                .setMessage("Delete \"" + p.name + "\"?")
+                                .setPositiveButton("Delete", (d2, w2) -> {
+                                    list.remove(idx);
+                                    Prefs.saveCustom(this, list);
+                                    buildCustom();
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    }
+                })
+                .show();
+    }
+
+    private void askName(String title, String start, java.util.function.Consumer<String> done) {
+        android.widget.EditText in = new android.widget.EditText(this);
+        in.setSingleLine(true);
+        in.setText(start);
+        in.setSelection(start.length());
+        in.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(20)});
+        in.setHint("Name");
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(in, new LinearLayout.LayoutParams(-1, -2));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(wrap)
+                .setPositiveButton("Save", (d, w) -> {
+                    String name = in.getText().toString().trim();
+                    if (name.isEmpty()) name = "Preset";
+                    done.accept(name);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void syncBars() {

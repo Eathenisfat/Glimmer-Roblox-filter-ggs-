@@ -89,9 +89,55 @@ final class Prefs {
     }
 
     static void applyPreset(Context c, int preset) {
+        applyValues(c, PRESETS[preset]);
+    }
+
+    // ---- Custom presets: stored as a JSON array of {"n": name, "v": [7 ints]} ----
+
+    static final int MAX_CUSTOM = 20;
+
+    static final class Custom {
+        String name;
+        final int[] v;
+        Custom(String name, int[] v) { this.name = name; this.v = v; }
+    }
+
+    static java.util.List<Custom> loadCustom(Context c) {
+        java.util.List<Custom> out = new java.util.ArrayList<>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(sp(c).getString("custom", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.getJSONObject(i);
+                org.json.JSONArray v = o.getJSONArray("v");
+                int[] vals = PRESETS[0].clone();
+                for (int k = 0; k < vals.length && k < v.length(); k++) {
+                    vals[k] = Math.max(0, Math.min(100, v.getInt(k)));
+                }
+                out.add(new Custom(o.getString("n"), vals));
+            }
+        } catch (org.json.JSONException ignored) {
+            // Corrupt data: start with an empty list rather than crash.
+        }
+        return out;
+    }
+
+    static void saveCustom(Context c, java.util.List<Custom> list) {
+        org.json.JSONArray a = new org.json.JSONArray();
+        try {
+            for (Custom p : list) {
+                org.json.JSONArray v = new org.json.JSONArray();
+                for (int x : p.v) v.put(x);
+                a.put(new org.json.JSONObject().put("n", p.name).put("v", v));
+            }
+        } catch (org.json.JSONException ignored) {
+        }
+        sp(c).edit().putString("custom", a.toString()).apply();
+    }
+
+    static void applyValues(Context c, int[] vals) {
         SharedPreferences.Editor e = sp(c).edit();
         for (int i = 0; i < progress.length; i++) {
-            progress[i] = PRESETS[preset][i];
+            progress[i] = vals[i];
             e.putInt("p" + i, progress[i]);
         }
         e.apply();
