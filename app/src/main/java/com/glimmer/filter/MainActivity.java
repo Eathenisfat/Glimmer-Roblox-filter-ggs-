@@ -311,7 +311,20 @@ public class MainActivity extends Activity {
         sv.addView(root);
         setContentView(sv);
         syncBars();
-        if (!Prefs.guideDone(this)) showGuide(0);
+        if (!Prefs.guideDone(this)) showGuide(b != null ? b.getInt("guidePage", 0) : 0);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("guidePage", guidePage);
+    }
+
+    @Override
+    protected void onDestroy() {
+        // Close the guide quietly when the screen rotates; it's reopened at the same page.
+        if (guideDialog != null) guideDialog.dismiss();
+        super.onDestroy();
     }
 
     @Override
@@ -340,9 +353,17 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
         if (req == REQ_IMAGE && result == RESULT_OK && data != null && data.getData() != null) {
-            android.graphics.Bitmap bmp = PreviewImage.fromUri(this, data.getData());
-            if (bmp != null) preview.setImage(bmp);
-            else Toast.makeText(this, "Couldn't open that image.", Toast.LENGTH_LONG).show();
+            android.net.Uri uri = data.getData();
+            Toast.makeText(this, "Loading picture...", Toast.LENGTH_SHORT).show();
+            // Big photos take a moment to shrink; do it off the screen thread so the app doesn't freeze.
+            new Thread(() -> {
+                android.graphics.Bitmap bmp = PreviewImage.fromUri(this, uri);
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (bmp != null) preview.setImage(bmp);
+                    else Toast.makeText(this, "Couldn't open that image.", Toast.LENGTH_LONG).show();
+                });
+            }, "glimmer-preview").start();
             return;
         }
         if (req == REQ_CAPTURE && result == RESULT_OK && data != null) {
@@ -594,18 +615,25 @@ public class MainActivity extends Activity {
              "Scroll to Help at the bottom. Tap \"Copy log\" and send it to Eathen.\n\n"
              + "You can open this guide again from there too."}};
 
+    private int guidePage;
+    private android.app.AlertDialog guideDialog;
+
     private void showGuide(int page) {
+        page = Math.max(0, Math.min(GUIDE.length - 1, page));
+        guidePage = page;
+        final int pg = page;
         boolean last = page == GUIDE.length - 1;
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
                 .setTitle(GUIDE[page][0] + "  (" + (page + 1) + "/" + GUIDE.length + ")")
                 .setMessage(GUIDE[page][1])
                 .setCancelable(false)
                 .setPositiveButton(last ? "Done" : "Next", (d, w) -> {
-                    if (last) Prefs.setGuideDone(this); else showGuide(page + 1);
+                    guideDialog = null;
+                    if (last) Prefs.setGuideDone(this); else showGuide(pg + 1);
                 });
-        if (page > 0) b.setNeutralButton("Back", (d, w) -> showGuide(page - 1));
-        if (!last) b.setNegativeButton("Skip", (d, w) -> Prefs.setGuideDone(this));
-        b.show();
+        if (page > 0) b.setNeutralButton("Back", (d, w) -> { guideDialog = null; showGuide(pg - 1); });
+        if (!last) b.setNegativeButton("Skip", (d, w) -> { guideDialog = null; Prefs.setGuideDone(this); });
+        guideDialog = b.show();
     }
 
     private int dp(int v) {

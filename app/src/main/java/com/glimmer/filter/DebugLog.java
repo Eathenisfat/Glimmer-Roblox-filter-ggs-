@@ -47,12 +47,13 @@ final class DebugLog {
     }
 
     static synchronized void log(String msg) {
+        if (msg.length() > 3000) msg = msg.substring(0, 3000) + " ...(cut)";
         String line = TIME.format(new Date()) + "  " + msg;
         add(line);
         if (file == null) return;
         try {
             // Rewrite the file now and then so it never grows past MAX_LINES.
-            if (file.length() > 64 * 1024) {
+            if (file.length() > 256 * 1024) {
                 Files.write(file.toPath(), lines);
             } else {
                 try (FileWriter w = new FileWriter(file, true)) { w.write(line + "\n"); }

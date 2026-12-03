@@ -57,7 +57,9 @@ final class Saver {
 
     /** Called once a second while the filter runs. Lowers effects when FPS falls well below normal. */
     static synchronized void onFps(boolean active, int fps) {
-        if (!Prefs.smart || !active || fps <= 0) { lowSecs = 0; goodSecs = 0; return; }
+        // Glimmer only counts frames that change, so a still screen (menu, loading) reads as very
+        // low FPS without being lag. Ignore those seconds instead of lowering effects.
+        if (!Prefs.smart || !active || fps < 15) { lowSecs = 0; goodSecs = 0; return; }
         baseline = Math.max(fps, baseline * 0.995f);
         if (fps < baseline * 0.7f && fps < 55) { lowSecs++; goodSecs = 0; }
         else if (fps >= baseline * 0.9f) { goodSecs++; lowSecs = 0; }

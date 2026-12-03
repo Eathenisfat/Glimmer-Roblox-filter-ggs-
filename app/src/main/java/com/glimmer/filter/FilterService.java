@@ -46,8 +46,16 @@ public class FilterService extends Service {
             shutdown();
             return START_NOT_STICKY;
         }
-        if (ACTION_CLIP.equals(intent.getAction())) { clipNow(true); return START_NOT_STICKY; }
-        if (ACTION_SHOT.equals(intent.getAction())) { shotNow(); return START_NOT_STICKY; }
+        if (ACTION_CLIP.equals(intent.getAction()) || ACTION_SHOT.equals(intent.getAction())) {
+            if (projection == null) {
+                // The filter isn't running (old notification or tile): nothing to save.
+                toast("Start the Glimmer filter first.");
+                if (instance != this) stopSelf();
+                return START_NOT_STICKY;
+            }
+            if (ACTION_CLIP.equals(intent.getAction())) clipNow(true); else shotNow();
+            return START_NOT_STICKY;
+        }
         if (!ACTION_START.equals(intent.getAction()) || projection != null) {
             return START_NOT_STICKY;
         }
@@ -62,6 +70,9 @@ public class FilterService extends Service {
                 .setStyle(new Notification.BigTextStyle().bigText(
                         "Clip saves the last seconds of play. Screenshot saves the current frame. "
                         + "Neither includes the notification bar."))
+                .setContentIntent(PendingIntent.getActivity(this, 3,
+                        new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(true);
         {
             nb.addAction(new Notification.Action.Builder(null, "Clip",
@@ -92,6 +103,32 @@ public class FilterService extends Service {
         projection = mpm.getMediaProjection(resultCode, data);
         // Android 14 requires the callback to be registered before creating a display.
         projection.registerCallback(new MediaProjection.Callback() {
+            private boolean firstVisibility = true;
+
+            /**
+             * Android reports whether the captured content is on screen. Right after you pick,
+             * Glimmer is in front, so a single-app capture of Roblox is NOT visible. If Android
+             * says it is visible while Glimmer is in front, you shared the entire screen, which
+             * would make the filter capture itself (a smeared mirror-in-a-mirror picture).
+             */
+            @Override
+            public void onCapturedContentVisibilityChanged(boolean visible) {
+                boolean first = firstVisibility;
+                firstVisibility = false;
+                if (!first || !visible) return;
+                main.postDelayed(() -> {
+                    FilterAccessibilityService a = FilterAccessibilityService.instance;
+                    String front = a != null ? a.frontPackage() : null;
+                    DebugLog.log("Capture visible at start, app in front: " + front);
+                    if (getPackageName().equals(front)) {
+                        DebugLog.log("Looks like the entire screen was shared; stopping");
+                        Toast.makeText(FilterService.this, "You shared the entire screen. Start again "
+                                + "and pick \"A single app\", then Roblox.", Toast.LENGTH_LONG).show();
+                        shutdown();
+                    }
+                }, 300);
+            }
+
             @Override
             public void onStop() {
                 DebugLog.log("Android stopped the screen capture");
@@ -140,6 +177,11 @@ public class FilterService extends Service {
             if (a) cr.requestKeyFrame(); else cr.reset();
         }
         if (display != null) display.setSurface(a ? surface : null);
+    }
+
+    /** Stop everything (used when the accessibility service is turned off). */
+    void stopNow() {
+        main.post(this::shutdown);
     }
 
     private void shutdown() {
@@ -201,7 +243,7 @@ public class FilterService extends Service {
     private void saveScreenshot(android.graphics.Bitmap bmp) {
         new Thread(() -> {
             android.net.Uri uri = MediaOut.createImage(this);
-            if (uri == null) { toast("Couldn't save the screenshot."); return; }
+            if (uri == null) { toast("Couldn't save the screenshot."); bmp.recycle(); return; }
             try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
                 bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, os);
                 MediaOut.publish(this, uri);

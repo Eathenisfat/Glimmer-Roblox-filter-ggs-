@@ -14,10 +14,10 @@ final class Prefs {
     static final String[] PRESET_NAMES = {"Off", "Vivid", "Crisp", "Cinematic", "Warm"};
     static final int[][] PRESETS = {
             {0, 50, 50, 50, 0, 0, 50, 50, 50},
-            {30, 58, 72, 55, 25, 0, 52, 55, 50},
+            {30, 58, 72, 55, 25, 0, 52, 50, 50},
             {75, 56, 58, 50, 0, 0, 50, 50, 50},
-            {40, 64, 45, 45, 35, 45, 46, 45, 45},
-            {20, 55, 60, 75, 20, 10, 52, 55, 50}};
+            {40, 64, 45, 45, 35, 45, 46, 50, 50},
+            {20, 55, 60, 75, 20, 10, 52, 50, 50}};
 
     /** Render quality: share of full resolution the filter draws at. */
     static final String[] QUALITY_NAMES = {"Full", "High", "Medium", "Low"};
@@ -67,6 +67,8 @@ final class Prefs {
 
     static void setClipSecs(Context c, int v) {
         clipSecs = v;
+        ClipRecorder cr = ClipRecorder.current;
+        if (cr != null) cr.setSeconds(v);
         sp(c).edit().putInt("clipSecs", v).apply();
     }
 

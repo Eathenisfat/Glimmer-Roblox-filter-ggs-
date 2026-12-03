@@ -48,7 +48,7 @@ final class ClipRecorder {
     private final ArrayList<Sample> video = new ArrayList<>();
     private final ArrayList<Sample> audio = new ArrayList<>();
     private volatile MediaFormat videoFormat, audioFormat;
-    private final long windowUs;
+    private volatile long windowUs;
     private volatile boolean running = true;
 
     private MediaCodec venc;
@@ -59,6 +59,11 @@ final class ClipRecorder {
     private Thread aThread;
 
     ClipRecorder(int seconds) {
+        setSeconds(seconds);
+    }
+
+    /** Change how much footage is kept (when you move the clip length slider while playing). */
+    void setSeconds(int seconds) {
         windowUs = (seconds + 3) * 1_000_000L;
     }
 
@@ -82,20 +87,25 @@ final class ClipRecorder {
                 .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
                 .build();
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        rec = new AudioRecord.Builder()
-                .setAudioPlaybackCaptureConfig(cfg)
-                .setAudioFormat(af)
-                .setBufferSizeInBytes(Math.max(min, 4096) * 4)
-                .build();
+        try {
+            rec = new AudioRecord.Builder()
+                    .setAudioPlaybackCaptureConfig(cfg)
+                    .setAudioFormat(af)
+                    .setBufferSizeInBytes(Math.max(min, 4096) * 4)
+                    .build();
 
-        MediaFormat f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2);
-        f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-        f.setInteger(MediaFormat.KEY_BIT_RATE, 128_000);
-        f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
-        aenc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
-        aenc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        aenc.start();
-        rec.startRecording();
+            MediaFormat f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2);
+            f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, 128_000);
+            f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
+            aenc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+            aenc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            aenc.start();
+            rec.startRecording();
+        } catch (Exception e) {
+            releaseAudio(); // don't leave a half-started recorder behind
+            throw e;
+        }
         hasAudio = true;
 
         aThread = new Thread(this::audioLoop, "glimmer-audio");
@@ -107,23 +117,53 @@ final class ClipRecorder {
         MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
         long frames = 0;
         long anchorUs = -1;
+        long lastPts = -1;
         try {
             while (running) {
                 int n = rec.read(buf, 0, buf.length);
+                if (!running) break;
                 if (n <= 0) { Thread.sleep(5); continue; }
-                if (anchorUs < 0) anchorUs = System.nanoTime() / 1000 - (long) (n / 4) * 1_000_000L / RATE;
+                // When this chunk started, by the same clock the video uses.
+                long realUs = System.nanoTime() / 1000 - (long) (n / 4) * 1_000_000L / RATE;
+                if (anchorUs < 0) anchorUs = realUs;
+                long pts = anchorUs + frames * 1_000_000L / RATE;
+                // The sound card's clock and the phone's clock drift apart slowly. If the sound
+                // has slid more than 60 ms off the real time, snap it back so it stays in sync.
+                if (Math.abs(realUs - pts) > 60_000) {
+                    anchorUs = realUs - frames * 1_000_000L / RATE;
+                    pts = realUs;
+                }
+                if (pts <= lastPts) pts = lastPts + 1;
+                frames += n / 4; // count the chunk even if it's dropped, so later sound stays in place
                 int in = aenc.dequeueInputBuffer(10_000);
                 if (in >= 0) {
                     ByteBuffer ib = aenc.getInputBuffer(in);
                     ib.clear();
                     ib.put(buf, 0, n);
-                    aenc.queueInputBuffer(in, 0, n, anchorUs + frames * 1_000_000L / RATE, 0);
-                    frames += n / 4;
+                    aenc.queueInputBuffer(in, 0, n, pts, 0);
+                    lastPts = pts;
                 }
                 drainAudio(bi);
             }
         } catch (Exception e) {
+            if (running) DebugLog.log("Clip audio stopped: " + e);
             hasAudio = false;
+        } finally {
+            // This thread owns the recorder and encoder, so it is the one that frees them.
+            releaseAudio();
+        }
+    }
+
+    private synchronized void releaseAudio() {
+        if (rec != null) {
+            try { rec.stop(); } catch (RuntimeException ignored) {}
+            rec.release();
+            rec = null;
+        }
+        if (aenc != null) {
+            try { aenc.stop(); } catch (RuntimeException ignored) {}
+            aenc.release();
+            aenc = null;
         }
     }
 
@@ -251,23 +291,24 @@ final class ClipRecorder {
         } catch (RuntimeException ignored) {}
     }
 
-    synchronized void stop() {
+    void stop() {
         running = false;
-        videoSurface = null;
-        stopVideo();
-        if (aThread != null) {
-            try { aThread.join(500); } catch (InterruptedException ignored) {}
+        synchronized (this) {
+            videoSurface = null;
+            stopVideo();
+        }
+        Thread t = aThread;
+        if (t != null) {
+            // Stopping the recorder wakes up a read that is waiting for sound; the audio
+            // thread then frees everything itself, so nothing is freed while still in use.
+            AudioRecord r = rec;
+            if (r != null) {
+                try { r.stop(); } catch (RuntimeException ignored) {}
+            }
+            try { t.join(1500); } catch (InterruptedException ignored) {}
             aThread = null;
-        }
-        if (rec != null) {
-            try { rec.stop(); } catch (RuntimeException ignored) {}
-            rec.release();
-            rec = null;
-        }
-        if (aenc != null) {
-            try { aenc.stop(); } catch (RuntimeException ignored) {}
-            aenc.release();
-            aenc = null;
+        } else {
+            releaseAudio();
         }
         if (current == this) current = null;
     }

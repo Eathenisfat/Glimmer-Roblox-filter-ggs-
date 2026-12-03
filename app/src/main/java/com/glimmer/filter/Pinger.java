@@ -11,14 +11,17 @@ final class Pinger {
     private static final String HOST = "www.roblox.com";
     private static volatile boolean running;
     private static Thread thread;
+    /** Bumped on every start/stop so an old loop that is still waiting can tell it should quit. */
+    private static volatile int generation;
 
     static synchronized void start() {
         if (running) return;
         running = true;
+        final int gen = ++generation;
         thread = new Thread(() -> {
             InetAddress addr = null;
             long resolvedAt = 0;
-            while (running) {
+            while (running && gen == generation) {
                 try {
                     long now = System.currentTimeMillis();
                     if (addr == null || now - resolvedAt > 60_000) {
@@ -43,6 +46,7 @@ final class Pinger {
 
     static synchronized void stop() {
         running = false;
+        generation++;
         if (thread != null) thread.interrupt();
         thread = null;
         lastMs = -1;

@@ -82,8 +82,46 @@ public class FilterAccessibilityService extends AccessibilityService {
             CharSequence cls = event.getClassName();
             if (cls == null || !cls.toString().endsWith("MainActivity")) return;
         }
+        if (pkg.toString().equals(SYSTEMUI)) {
+            // System UI also shows the volume slider and pop-up notifications. Those are not the
+            // notification bar, so only treat it as the bar if System UI actually takes over the
+            // screen (becomes the active window). Check a few times: focus can move a bit late.
+            if (!robloxInFront) return;
+            CharSequence cls = event.getClassName();
+            String c = cls == null ? "" : cls.toString().toLowerCase(java.util.Locale.US);
+            if (c.contains("volume")) {
+                DebugLog.log("ignored volume panel");
+                return;
+            }
+            sysuiEventUs = System.nanoTime() / 1000;
+            main.removeCallbacks(shadeCheck);
+            shadeChecks = 0;
+            main.post(shadeCheck);
+            return;
+        }
         evaluate(pkg.toString(), false);
     }
+
+    private static final String SYSTEMUI = "com.android.systemui";
+    private long sysuiEventUs;
+    private int shadeChecks;
+    private final Runnable shadeCheck = new Runnable() {
+        @Override public void run() {
+            if (glView == null || !robloxInFront || shadeOpen) return;
+            android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+            CharSequence p = root != null ? root.getPackageName() : null;
+            if (p != null && SYSTEMUI.equals(p.toString())) {
+                evaluate(SYSTEMUI, false);
+                if (shadeOpen) shadeOpenedUs = sysuiEventUs; // when it started opening
+                return;
+            }
+            if (++shadeChecks < 3) {
+                main.postDelayed(this, 150);
+            } else {
+                DebugLog.log("System UI popup (not the notification bar), filter stays on");
+            }
+        }
+    };
 
     /**
      * Works out what is on top. The notification shade is not "leaving Roblox": the capture
@@ -99,7 +137,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             front = false; shade = false;
         } else if (p.equals(Prefs.TARGET_PACKAGE)) {
             front = true; shade = false;
-        } else if (p.equals("com.android.systemui")) {
+        } else if (p.equals(SYSTEMUI)) {
             if (front) shade = true;
         } else if (!p.contains("inputmethod") && !p.contains("keyboard")) {
             front = false; shade = false;
@@ -124,6 +162,13 @@ public class FilterAccessibilityService extends AccessibilityService {
         applyVisibility();
     }
 
+    /** Package of the app on top right now, or null if unknown. */
+    String frontPackage() {
+        android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+        CharSequence p = root != null ? root.getPackageName() : null;
+        return p != null ? p.toString() : null;
+    }
+
     /** Take one filtered screenshot (works with the shade open: it grabs Roblox's own frame). */
     void requestShot() {
         main.post(() -> {
@@ -137,8 +182,12 @@ public class FilterAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        DebugLog.log("Accessibility service turned off");
         stopOverlay();
         instance = null;
+        // Without the overlay the filter can't show anything, so stop the capture too.
+        FilterService s = FilterService.instance;
+        if (s != null) s.stopNow();
         super.onDestroy();
     }
 
@@ -182,6 +231,7 @@ public class FilterAccessibilityService extends AccessibilityService {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             params.alpha = 0f; // hidden until Roblox is in front
             wm.addView(glView, params);
+            playedMs = 0;
             addHud();
             addControls();
             main.removeCallbacks(poll);
