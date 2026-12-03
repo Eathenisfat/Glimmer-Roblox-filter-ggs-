@@ -23,6 +23,7 @@ public class MainActivity extends Activity {
     private static final int REQ_CAPTURE = 100;
 
     private final SeekBar[] bars = new SeekBar[Prefs.NAMES.length];
+    private PreviewView preview;
     private TextView status;
     private Button startStop;
 
@@ -40,6 +41,19 @@ public class MainActivity extends Activity {
         root.addView(text("Shader-style filters for Roblox on your phone. "
                 + "Works by filtering the final picture, so it can't add real shadows or reflections.",
                 14, 0xFFBBBBBB, false));
+
+        root.addView(text("Preview (sample scene)", 18, Color.WHITE, true));
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.HORIZONTAL);
+        TextView l1 = text("Normal", 12, 0xFFBBBBBB, false);
+        TextView l2 = text("Filtered", 12, 0xFFBBBBBB, false);
+        l2.setGravity(Gravity.END);
+        labels.addView(l1, new LinearLayout.LayoutParams(0, -2, 1f));
+        labels.addView(l2, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(labels);
+        preview = new PreviewView(this);
+        int pw = getResources().getDisplayMetrics().widthPixels - dp(40);
+        root.addView(preview, new LinearLayout.LayoutParams(pw, (int) (pw / 2f * 9f / 16f)));
 
         status = text("", 14, 0xFFFFD166, false);
         status.setPadding(0, dp(16), 0, dp(8));
@@ -72,6 +86,7 @@ public class MainActivity extends Activity {
             p.setOnClickListener(v -> {
                 Prefs.applyPreset(this, idx);
                 syncBars();
+                preview.requestRender();
             });
             presets.addView(p, new LinearLayout.LayoutParams(0, -2, 1f));
         }
@@ -85,7 +100,10 @@ public class MainActivity extends Activity {
             bar.setMax(100);
             bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
-                    if (fromUser) Prefs.set(MainActivity.this, idx, p);
+                    if (fromUser) {
+                        Prefs.set(MainActivity.this, idx, p);
+                        preview.requestRender();
+                    }
                 }
                 @Override public void onStartTrackingTouch(SeekBar s) {}
                 @Override public void onStopTrackingTouch(SeekBar s) {}

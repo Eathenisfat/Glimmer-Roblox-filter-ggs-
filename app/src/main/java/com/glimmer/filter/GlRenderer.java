@@ -33,7 +33,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
           + "  vUV = aTex;\n"
           + "}\n";
 
-    private static final String FRAG =
+    static final String FRAG =
             "#extension GL_OES_EGL_image_external : require\n"
           + "precision mediump float;\n"
           + "varying vec2 vTex;\n"
@@ -182,7 +182,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         surfaceTexture = null;
     }
 
-    private static int compile(int type, String src) {
+    static int compile(int type, String src) {
         int s = GLES20.glCreateShader(type);
         GLES20.glShaderSource(s, src);
         GLES20.glCompileShader(s);
@@ -196,7 +196,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         return s;
     }
 
-    private static int link(int vs, int fs) {
+    static int link(int vs, int fs) {
         int p = GLES20.glCreateProgram();
         GLES20.glAttachShader(p, vs);
         GLES20.glAttachShader(p, fs);

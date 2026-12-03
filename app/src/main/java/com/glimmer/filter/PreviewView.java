@@ -1,0 +1,175 @@
+package com.glimmer.filter;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.opengl.GLES20;
+import android.opengl.GLSurfaceView;
+import android.opengl.GLUtils;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+/** Shows a sample scene: normal on the left, with the current filter on the right. */
+final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer {
+
+    private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f};
+    // Flips Y because bitmaps are uploaded top row first.
+    private static final float[] FLIP = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
+    private static final float[] QUAD = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
+
+    private final Bitmap scene = makeScene();
+    private final FloatBuffer quad;
+    private int program, aPos, aTex, uMat, uTexel, uTex;
+    private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright;
+    private int texture;
+    private int width = 1, height = 1;
+
+    PreviewView(Context c) {
+        super(c);
+        quad = ByteBuffer.allocateDirect(QUAD.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        quad.put(QUAD).position(0);
+        setEGLContextClientVersion(2);
+        setRenderer(this);
+        setRenderMode(RENDERMODE_WHEN_DIRTY);
+    }
+
+    @Override
+    public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        String frag = GlRenderer.FRAG
+                .replace("#extension GL_OES_EGL_image_external : require\n", "")
+                .replace("samplerExternalOES", "sampler2D");
+        String vert =
+                "attribute vec2 aPos; attribute vec2 aTex; uniform mat4 uMat;\n"
+              + "varying vec2 vTex; varying vec2 vUV;\n"
+              + "void main(){ gl_Position = vec4(aPos,0.0,1.0);"
+              + " vTex = (uMat * vec4(aTex,0.0,1.0)).xy; vUV = aTex; }\n";
+        program = GlRenderer.link(GlRenderer.compile(GLES20.GL_VERTEX_SHADER, vert),
+                GlRenderer.compile(GLES20.GL_FRAGMENT_SHADER, frag));
+        aPos = GLES20.glGetAttribLocation(program, "aPos");
+        aTex = GLES20.glGetAttribLocation(program, "aTex");
+        uMat = GLES20.glGetUniformLocation(program, "uMat");
+        uTexel = GLES20.glGetUniformLocation(program, "uTexel");
+        uTex = GLES20.glGetUniformLocation(program, "uTex");
+        uSharpen = GLES20.glGetUniformLocation(program, "uSharpen");
+        uContrast = GLES20.glGetUniformLocation(program, "uContrast");
+        uSat = GLES20.glGetUniformLocation(program, "uSat");
+        uWarm = GLES20.glGetUniformLocation(program, "uWarm");
+        uGlow = GLES20.glGetUniformLocation(program, "uGlow");
+        uVig = GLES20.glGetUniformLocation(program, "uVig");
+        uBright = GLES20.glGetUniformLocation(program, "uBright");
+
+        int[] t = new int[1];
+        GLES20.glGenTextures(1, t, 0);
+        texture = t[0];
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, scene, 0);
+    }
+
+    @Override
+    public void onSurfaceChanged(GL10 gl, int w, int h) {
+        width = Math.max(2, w);
+        height = Math.max(1, h);
+    }
+
+    @Override
+    public void onDrawFrame(GL10 gl) {
+        GLES20.glClearColor(0.08f, 0.08f, 0.1f, 1f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        int half = (width - 4) / 2;
+        GLES20.glViewport(0, 0, half, height);
+        draw(NEUTRAL);
+        GLES20.glViewport(width - half, 0, half, height);
+        draw(Prefs.values);
+    }
+
+    private void draw(float[] v) {
+        GLES20.glUseProgram(program);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+        GLES20.glUniform1i(uTex, 0);
+        GLES20.glUniformMatrix4fv(uMat, 1, false, FLIP, 0);
+        GLES20.glUniform2f(uTexel, 1f / scene.getWidth(), 1f / scene.getHeight());
+        GLES20.glUniform1f(uSharpen, v[0]);
+        GLES20.glUniform1f(uContrast, v[1]);
+        GLES20.glUniform1f(uSat, v[2]);
+        GLES20.glUniform1f(uWarm, v[3]);
+        GLES20.glUniform1f(uGlow, v[4]);
+        GLES20.glUniform1f(uVig, v[5]);
+        GLES20.glUniform1f(uBright, v[6]);
+        quad.position(0);
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
+        GLES20.glEnableVertexAttribArray(aPos);
+        quad.position(2);
+        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quad);
+        GLES20.glEnableVertexAttribArray(aTex);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    /** A blocky, Roblox-ish sample scene with fine detail, bright spots and flat colors. */
+    private static Bitmap makeScene() {
+        int w = 480, h = 270;
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint();
+        p.setAntiAlias(true);
+
+        p.setShader(new LinearGradient(0, 0, 0, 170, 0xFF7FB8E8, 0xFFCDE6F5, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, 170, p);
+        p.setShader(null);
+        p.setColor(0xFFFFF3B0);
+        c.drawCircle(400, 55, 28, p);                       // sun (bright)
+        p.setColor(0xFFFFFFFF);
+        c.drawRoundRect(60, 40, 150, 62, 11, 11, p);        // clouds
+        c.drawRoundRect(90, 30, 160, 52, 11, 11, p);
+
+        p.setColor(0xFF5BA84A);
+        c.drawRect(0, 170, w, h, p);                        // grass
+        p.setColor(0xFF4C9340);
+        for (int x = 0; x < w; x += 16) c.drawRect(x, 170, x + 8, h, p);
+
+        int[] cols = {0xFFD95D4E, 0xFF4E8AD9, 0xFFE6B84A, 0xFF8E6BC9};
+        int[] xs = {20, 110, 210, 320};
+        int[] hs = {90, 120, 80, 105};
+        for (int i = 0; i < 4; i++) {                       // buildings with window grids
+            p.setColor(cols[i]);
+            c.drawRect(xs[i], 170 - hs[i], xs[i] + 70, 170, p);
+            p.setColor(0xFF2B2B35);
+            for (int wx = xs[i] + 8; wx < xs[i] + 60; wx += 16)
+                for (int wy = 170 - hs[i] + 8; wy < 160; wy += 16)
+                    c.drawRect(wx, wy, wx + 8, wy + 10, p);
+        }
+
+        p.setColor(0xFF8A6A4B);
+        c.drawRect(0, 205, w, 215, p);                      // path with fine lines
+        p.setColor(0xFF6E533A);
+        for (int x = 0; x < w; x += 6) c.drawRect(x, 205, x + 1, 215, p);
+
+        p.setColor(0xFFF2D16B);                             // character
+        c.drawRect(232, 215, 256, 239, p);
+        p.setColor(0xFF2E8BFF);
+        c.drawRect(228, 239, 260, 265, p);
+        p.setColor(0xFF2A2A2A);
+        c.drawRect(236, 224, 240, 228, p);
+        c.drawRect(248, 224, 252, 228, p);
+
+        p.setColor(0xFFFF4DDB);                             // neon bits (glow)
+        c.drawRect(380, 215, 392, 262, p);
+        p.setColor(0xFF4DFFE3);
+        c.drawRect(400, 215, 412, 262, p);
+        p.setColor(0xFFFFFFFF);
+        c.drawRect(300, 230, 304, 234, p);
+        return b;
+    }
+}
