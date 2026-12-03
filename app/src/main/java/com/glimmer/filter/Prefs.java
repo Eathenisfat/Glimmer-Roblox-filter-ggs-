@@ -19,6 +19,10 @@ final class Prefs {
 
     static volatile boolean saver = true;
     static volatile boolean hud = true;
+    static volatile boolean clip = false;
+    static volatile int clipSecs = 30;
+    static volatile boolean shotBtn = false;
+    static volatile boolean smart = false;
     static final int[] progress = PRESETS[0].clone();
     /** Mapped shader values, read by the GL thread. */
     static volatile float[] values = map(progress);
@@ -34,12 +38,36 @@ final class Prefs {
         }
         saver = s.getBoolean("saver", true);
         hud = s.getBoolean("hud", true);
+        clip = s.getBoolean("clip", false);
+        clipSecs = s.getInt("clipSecs", 30);
+        shotBtn = s.getBoolean("shotBtn", false);
+        smart = s.getBoolean("smart", false);
         values = map(progress);
     }
 
     static void setSaver(Context c, boolean v) {
         saver = v;
         sp(c).edit().putBoolean("saver", v).apply();
+    }
+
+    static void setClip(Context c, boolean v) {
+        clip = v;
+        sp(c).edit().putBoolean("clip", v).apply();
+    }
+
+    static void setClipSecs(Context c, int v) {
+        clipSecs = v;
+        sp(c).edit().putInt("clipSecs", v).apply();
+    }
+
+    static void setShotBtn(Context c, boolean v) {
+        shotBtn = v;
+        sp(c).edit().putBoolean("shotBtn", v).apply();
+    }
+
+    static void setSmart(Context c, boolean v) {
+        smart = v;
+        sp(c).edit().putBoolean("smart", v).apply();
     }
 
     static void setHud(Context c, boolean v) {

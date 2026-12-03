@@ -6,7 +6,10 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+import android.graphics.drawable.GradientDrawable;
 import android.opengl.GLSurfaceView;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,6 +32,8 @@ public class FilterAccessibilityService extends AccessibilityService {
     private boolean robloxInFront;
 
     // Stats overlay
+    private LinearLayout controls;
+    private WindowManager.LayoutParams controlsParams;
     private TextView hudView;
     private WindowManager.LayoutParams hudParams;
     private long hudLastTick;
@@ -83,6 +88,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             wm = (WindowManager) getSystemService(WINDOW_SERVICE);
             glView = new GLSurfaceView(this);
             glView.setEGLContextClientVersion(2);
+            glView.setEGLConfigChooser(new RecordableChooser());
             glView.setPreserveEGLContextOnPause(true);
             renderer = new GlRenderer(glView, (surface, w, h) -> main.post(() -> {
                 FilterService s = FilterService.instance;
@@ -106,6 +112,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             params.alpha = 0f; // hidden until Roblox is in front
             wm.addView(glView, params);
             addHud();
+            addControls();
             applyVisibility();
         });
     }
@@ -118,6 +125,10 @@ public class FilterAccessibilityService extends AccessibilityService {
             if (hudView != null) {
                 try { wm.removeView(hudView); } catch (RuntimeException ignored) {}
                 hudView = null;
+            }
+            if (controls != null) {
+                try { wm.removeView(controls); } catch (RuntimeException ignored) {}
+                controls = null;
             }
             main.removeCallbacks(hudTick);
             Pinger.stop();
@@ -166,7 +177,57 @@ public class FilterAccessibilityService extends AccessibilityService {
         main.postDelayed(hudTick, 1000);
     }
 
+    /** Small floating buttons (screenshot / clip). Only these spots take touches. */
+    private void addControls() {
+        if (!Prefs.clip && !Prefs.shotBtn) return;
+        controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        if (Prefs.shotBtn) {
+            controls.addView(makeButton("\uD83D\uDCF7", () -> {
+                FilterService s = FilterService.instance;
+                if (s != null) s.shotNow();
+            }));
+        }
+        if (Prefs.clip) {
+            controls.addView(makeButton("\uD83C\uDFAC", () -> {
+                FilterService s = FilterService.instance;
+                if (s != null) s.clipNow();
+            }));
+        }
+        controlsParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        controlsParams.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        controlsParams.alpha = 0.6f;
+        controls.setVisibility(android.view.View.GONE);
+        wm.addView(controls, controlsParams);
+    }
+
+    private TextView makeButton(String label, Runnable action) {
+        float d = getResources().getDisplayMetrics().density;
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0xAA000000);
+        t.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (46 * d), (int) (46 * d));
+        lp.setMargins((int) (6 * d), (int) (6 * d), 0, 0);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(v -> action.run());
+        return t;
+    }
+
     private void updateHudVisibility() {
+        if (controls != null) {
+            controls.setVisibility(robloxInFront ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
         if (hudView == null) return;
         boolean show = robloxInFront && Prefs.hud;
         hudParams.alpha = show ? 1f : 0f;
@@ -182,6 +243,7 @@ public class FilterAccessibilityService extends AccessibilityService {
         int fr = GlRenderer.frames;
         if (dt > 0) hudFps = Math.round((fr - hudLastFrames) * 1000f / dt);
         hudLastFrames = fr;
+        Saver.onFps(robloxInFront, hudFps);
 
         boolean show = robloxInFront && Prefs.hud;
         if (hudParams != null && (hudParams.alpha > 0f) != show) updateHudVisibility();

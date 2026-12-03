@@ -1,5 +1,7 @@
 package com.glimmer.filter;
 
+import android.graphics.Bitmap;
+import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
@@ -9,6 +11,7 @@ import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.function.Consumer;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
@@ -87,6 +90,11 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     static volatile int frames;
     private final float[] eff = new float[7];
 
+    /** Set to ask for one filtered screenshot; delivered to shotSink on the GL thread. */
+    static volatile boolean shotRequested;
+    static volatile Consumer<Bitmap> shotSink;
+    private final EglOutput eglOut = new EglOutput();
+
     private final GLSurfaceView view;
     private final Callback callback;
     private final FloatBuffer quad;
@@ -142,6 +150,9 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         height = Math.max(1, h);
         GLES20.glViewport(0, 0, width, height);
         surfaceTexture.setDefaultBufferSize(width, height);
+        eglOut.release();
+        ClipRecorder cr = ClipRecorder.current;
+        if (cr != null) cr.onSize(width, height);
         callback.onSurface(surface, width, height);
     }
 
@@ -154,6 +165,51 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         }
         surfaceTexture.getTransformMatrix(texMatrix);
 
+        drawScene();
+        frames++;
+
+        if (shotRequested) {
+            shotRequested = false;
+            grabScreenshot();
+        }
+
+        ClipRecorder cr = ClipRecorder.current;
+        Surface vs = cr != null ? cr.videoSurface : null;
+        if (vs != null && vs.isValid()) {
+            try {
+                if (eglOut.ensure(vs)) {
+                    eglOut.begin();
+                    GLES20.glViewport(0, 0, cr.encW, cr.encH);
+                    drawScene();
+                    eglOut.end(surfaceTexture.getTimestamp());
+                    GLES20.glViewport(0, 0, width, height);
+                } else {
+                    cr.fail();
+                }
+            } catch (RuntimeException e) {
+                cr.fail();
+            }
+        } else {
+            eglOut.release();
+        }
+    }
+
+    private void grabScreenshot() {
+        Consumer<Bitmap> sink = shotSink;
+        if (sink == null) return;
+        ByteBuffer px = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+        GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
+        Bitmap raw = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        px.position(0);
+        raw.copyPixelsFromBuffer(px);
+        Matrix flip = new Matrix();
+        flip.preScale(1f, -1f);
+        Bitmap out = Bitmap.createBitmap(raw, 0, 0, width, height, flip, false);
+        raw.recycle();
+        sink.accept(out);
+    }
+
+    private void drawScene() {
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
@@ -183,10 +239,10 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quad);
         GLES20.glEnableVertexAttribArray(aTex);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-        frames++;
     }
 
     void release() {
+        try { eglOut.release(); } catch (RuntimeException ignored) {}
         if (surface != null) surface.release();
         if (surfaceTexture != null) surfaceTexture.release();
         surface = null;

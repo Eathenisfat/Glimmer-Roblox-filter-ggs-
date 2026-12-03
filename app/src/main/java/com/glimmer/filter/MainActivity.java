@@ -23,6 +23,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_CAPTURE = 100;
     private static final int REQ_IMAGE = 101;
+    private static final int REQ_AUDIO = 102;
 
     private final SeekBar[] bars = new SeekBar[Prefs.NAMES.length];
     private PreviewView preview;
@@ -108,6 +109,50 @@ public class MainActivity extends Activity {
         root.addView(saver);
         root.addView(text("Ping is the connection time from your phone to Roblox, not the game "
                 + "server's own number.", 12, 0xFF999999, false));
+
+        CheckBox smart = new CheckBox(this);
+        smart.setText("Smart saver (experimental): lowers effects when your FPS drops");
+        smart.setTextColor(0xFFDDDDDD);
+        smart.setChecked(Prefs.smart);
+        smart.setOnCheckedChangeListener((cb, on) -> Prefs.setSmart(this, on));
+        root.addView(smart);
+
+        CheckBox shot = new CheckBox(this);
+        shot.setText("Screenshot button in game (saves the filtered picture to Pictures/Glimmer)");
+        shot.setTextColor(0xFFDDDDDD);
+        shot.setChecked(Prefs.shotBtn);
+        shot.setOnCheckedChangeListener((cb, on) -> Prefs.setShotBtn(this, on));
+        root.addView(shot);
+
+        CheckBox clip = new CheckBox(this);
+        clip.setText("Clip button: save the last seconds of play with game sound only (no mic)");
+        clip.setTextColor(0xFFDDDDDD);
+        clip.setChecked(Prefs.clip);
+        clip.setOnCheckedChangeListener((cb, on) -> {
+            Prefs.setClip(this, on);
+            if (on) requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+        });
+        root.addView(clip);
+
+        final TextView clipLabel = text("Clip length: " + Prefs.clipSecs + " s", 14, 0xFFDDDDDD, false);
+        root.addView(clipLabel);
+        SeekBar clipBar = new SeekBar(this);
+        clipBar.setMax(22); // 10..120 s in steps of 5
+        clipBar.setProgress((Prefs.clipSecs - 10) / 5);
+        clipBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                int secs = 10 + p * 5;
+                clipLabel.setText("Clip length: " + secs + " s");
+                if (fromUser) Prefs.setClipSecs(MainActivity.this, secs);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        root.addView(clipBar);
+        root.addView(text("Screenshot and clip buttons appear on the left edge while Roblox is open, "
+                + "and as buttons in the Glimmer notification. Changes to these options apply the next "
+                + "time you start the filter. Clips are kept in memory and include the filter; "
+                + "the audio is Roblox's sound only.", 12, 0xFF999999, false));
 
         root.addView(text("Presets", 18, Color.WHITE, true));
         LinearLayout presets = new LinearLayout(this);

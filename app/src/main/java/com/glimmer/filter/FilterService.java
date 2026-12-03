@@ -22,6 +22,8 @@ public class FilterService extends Service {
 
     static final String ACTION_START = "com.glimmer.filter.START";
     static final String ACTION_STOP = "com.glimmer.filter.STOP";
+    static final String ACTION_CLIP = "com.glimmer.filter.CLIP";
+    static final String ACTION_SHOT = "com.glimmer.filter.SHOT";
     static final String EXTRA_RESULT_CODE = "rc";
     static final String EXTRA_DATA = "data";
     private static final String CHANNEL = "glimmer";
@@ -44,6 +46,8 @@ public class FilterService extends Service {
             shutdown();
             return START_NOT_STICKY;
         }
+        if (ACTION_CLIP.equals(intent.getAction())) { clipNow(); return START_NOT_STICKY; }
+        if (ACTION_SHOT.equals(intent.getAction())) { shotNow(); return START_NOT_STICKY; }
         if (!ACTION_START.equals(intent.getAction()) || projection != null) {
             return START_NOT_STICKY;
         }
@@ -51,13 +55,25 @@ public class FilterService extends Service {
         createChannel();
         Intent stop = new Intent(this, FilterService.class).setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CHANNEL)
+        Notification.Builder nb = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("Glimmer is running")
                 .setContentText("Filtering Roblox. Tap Stop to turn it off.")
-                .addAction(new Notification.Action.Builder(null, "Stop", stopPi).build())
-                .setOngoing(true)
-                .build();
+                .setOngoing(true);
+        if (Prefs.clip) {
+            nb.addAction(new Notification.Action.Builder(null, "Clip",
+                    PendingIntent.getService(this, 1,
+                            new Intent(this, FilterService.class).setAction(ACTION_CLIP),
+                            PendingIntent.FLAG_IMMUTABLE)).build());
+        }
+        if (Prefs.shotBtn) {
+            nb.addAction(new Notification.Action.Builder(null, "Screenshot",
+                    PendingIntent.getService(this, 2,
+                            new Intent(this, FilterService.class).setAction(ACTION_SHOT),
+                            PendingIntent.FLAG_IMMUTABLE)).build());
+        }
+        nb.addAction(new Notification.Action.Builder(null, "Stop", stopPi).build());
+        Notification n = nb.build();
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
 
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
@@ -79,6 +95,16 @@ public class FilterService extends Service {
             }
         }, main);
         instance = this;
+        if (Prefs.clip) {
+            ClipRecorder cr = new ClipRecorder(Prefs.clipSecs);
+            try {
+                cr.startAudio(this, projection);
+            } catch (Exception e) {
+                Toast.makeText(this, "Clips will have no sound: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+            ClipRecorder.current = cr;
+        }
+        GlRenderer.shotSink = this::saveScreenshot;
         Saver.start(this);
         a11y.startOverlay();
         return START_NOT_STICKY;
@@ -101,7 +127,12 @@ public class FilterService extends Service {
 
     /** Only capture and render while Roblox is actually in front. */
     void setActive(boolean a) {
+        boolean changed = a != active;
         active = a;
+        ClipRecorder cr = ClipRecorder.current;
+        if (changed && cr != null) {
+            if (a) cr.requestKeyFrame(); else cr.reset();
+        }
         if (display != null) display.setSurface(a ? surface : null);
     }
 
@@ -115,6 +146,9 @@ public class FilterService extends Service {
         FilterAccessibilityService a11y = FilterAccessibilityService.instance;
         if (a11y != null) a11y.stopOverlay();
         Saver.stop(this);
+        ClipRecorder cr = ClipRecorder.current;
+        if (cr != null) cr.stop();
+        GlRenderer.shotSink = null;
         instance = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
@@ -124,6 +158,42 @@ public class FilterService extends Service {
     public void onDestroy() {
         if (instance == this) shutdown();
         super.onDestroy();
+    }
+
+    /** Save the last stretch of gameplay (called from the in-game button or the notification). */
+    void clipNow() {
+        ClipRecorder cr = ClipRecorder.current;
+        if (cr == null) {
+            toast("Clipping is off. Turn it on in Glimmer and restart the filter.");
+            return;
+        }
+        toast("Saving clip...");
+        cr.save(this, Prefs.clipSecs, this::toast);
+    }
+
+    void shotNow() {
+        if (!active) { toast("Open Roblox first."); return; }
+        GlRenderer.shotRequested = true;
+    }
+
+    private void saveScreenshot(android.graphics.Bitmap bmp) {
+        new Thread(() -> {
+            android.net.Uri uri = MediaOut.createImage(this);
+            if (uri == null) { toast("Couldn't save the screenshot."); return; }
+            try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, os);
+                MediaOut.publish(this, uri);
+                toast("Screenshot saved to Pictures/Glimmer");
+            } catch (Exception e) {
+                MediaOut.discard(this, uri);
+                toast("Couldn't save the screenshot.");
+            }
+            bmp.recycle();
+        }, "glimmer-shot").start();
+    }
+
+    private void toast(String msg) {
+        main.post(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
     }
 
     private void createChannel() {

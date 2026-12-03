@@ -17,11 +17,15 @@ final class Saver {
 
     private static boolean charging = false;
     private static int thermal = 0;
+    private static int smartLevel = 0;
+    private static float baseline = 0f;
+    private static int lowSecs = 0, goodSecs = 0;
     private static PowerManager.OnThermalStatusChangedListener thermalListener;
     private static BroadcastReceiver receiver;
 
     static synchronized void start(Context c) {
         stop(c);
+        smartLevel = 0; baseline = 0f; lowSecs = 0; goodSecs = 0;
         Context app = c.getApplicationContext();
         receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ctx, Intent i) { readBattery(i); recompute(); }
@@ -51,6 +55,20 @@ final class Saver {
         reason = "";
     }
 
+    /** Called once a second while the filter runs. Lowers effects when FPS falls well below normal. */
+    static synchronized void onFps(boolean active, int fps) {
+        if (!Prefs.smart || !active || fps <= 0) { lowSecs = 0; goodSecs = 0; return; }
+        baseline = Math.max(fps, baseline * 0.995f);
+        if (fps < baseline * 0.7f && fps < 55) { lowSecs++; goodSecs = 0; }
+        else if (fps >= baseline * 0.9f) { goodSecs++; lowSecs = 0; }
+        else { lowSecs = 0; goodSecs = 0; }
+        if (lowSecs >= 4 && smartLevel < 3) {
+            smartLevel++; lowSecs = 0; baseline = fps; recompute();
+        } else if (goodSecs >= 30 && smartLevel > 0) {
+            smartLevel--; goodSecs = 0; recompute();
+        }
+    }
+
     private static void readBattery(Intent i) {
         int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
         int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
@@ -75,6 +93,12 @@ final class Saver {
         if (!charging && batteryPct >= 0) {
             if (batteryPct <= 10) { g = 0f; s = 0f; why = "battery very low: glow and sharpen off"; }
             else if (batteryPct <= 20 && g > 0f) { g = 0f; why = "battery low: glow off"; }
+        }
+        if (Prefs.smart && smartLevel > 0) {
+            g = 0f;
+            if (smartLevel == 2) s = Math.min(s, 0.5f);
+            if (smartLevel >= 3) s = 0f;
+            if (why.isEmpty()) why = "low FPS: effects reduced (level " + smartLevel + ")";
         }
         glowScale = g;
         sharpScale = s;
