@@ -1,3 +1,3 @@
 <resources>
-    <string name="a11y_description">Lets Glimmer draw its filter on top of the screen and notice when Roblox is in front. It does not read or store anything on screen.</string>
+    <string name="a11y_description">Lets Glimmer draw its filter on top of the screen and notice whether Roblox or the notification bar is in front. It only checks the name of the app on top; it does not read or store anything on screen.</string>
 </resources>

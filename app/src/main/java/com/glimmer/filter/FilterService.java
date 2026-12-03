@@ -46,7 +46,7 @@ public class FilterService extends Service {
             shutdown();
             return START_NOT_STICKY;
         }
-        if (ACTION_CLIP.equals(intent.getAction())) { clipNow(); return START_NOT_STICKY; }
+        if (ACTION_CLIP.equals(intent.getAction())) { clipNow(true); return START_NOT_STICKY; }
         if (ACTION_SHOT.equals(intent.getAction())) { shotNow(); return START_NOT_STICKY; }
         if (!ACTION_START.equals(intent.getAction()) || projection != null) {
             return START_NOT_STICKY;
@@ -58,7 +58,7 @@ public class FilterService extends Service {
         Notification.Builder nb = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("Glimmer is running")
-                .setContentText("Filtering Roblox. Tap Stop to turn it off.")
+                .setContentText("Pull down the bar in game and tap Clip or Screenshot.")
                 .setOngoing(true);
         if (Prefs.clip) {
             nb.addAction(new Notification.Action.Builder(null, "Clip",
@@ -161,19 +161,33 @@ public class FilterService extends Service {
     }
 
     /** Save the last stretch of gameplay (called from the in-game button or the notification). */
-    void clipNow() {
+    void clipNow() { clipNow(false); }
+
+    /**
+     * @param fromNotification the notification bar was pulled down to tap this, so end the clip
+     *     a couple of seconds earlier (and before the bar opened) instead of at the latest frame.
+     */
+    void clipNow(boolean fromNotification) {
         ClipRecorder cr = ClipRecorder.current;
         if (cr == null) {
             toast("Clipping is off. Turn it on in Glimmer and restart the filter.");
             return;
         }
         toast("Saving clip...");
-        cr.save(this, Prefs.clipSecs, this::toast);
+        long trimUs = 0;
+        if (fromNotification) {
+            long nowUs = System.nanoTime() / 1000;
+            trimUs = 2_000_000L; // go back a couple of seconds
+            long opened = FilterAccessibilityService.shadeOpenedUs;
+            if (opened > 0) trimUs = Math.max(trimUs, nowUs - (opened - 1_000_000L));
+        }
+        cr.save(this, Prefs.clipSecs, trimUs, this::toast);
     }
 
     void shotNow() {
         if (!active) { toast("Open Roblox first."); return; }
-        GlRenderer.shotRequested = true;
+        FilterAccessibilityService a = FilterAccessibilityService.instance;
+        if (a != null) a.requestShot();
     }
 
     private void saveScreenshot(android.graphics.Bitmap bmp) {

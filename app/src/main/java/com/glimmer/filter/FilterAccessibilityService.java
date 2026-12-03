@@ -30,6 +30,21 @@ public class FilterAccessibilityService extends AccessibilityService {
     private GlRenderer renderer;
     private WindowManager.LayoutParams params;
     private boolean robloxInFront;
+    /** The notification shade / quick settings is pulled down over Roblox. */
+    private boolean shadeOpen;
+    /** When the shade opened, on the same clock as ClipRecorder timestamps (microseconds). */
+    static volatile long shadeOpenedUs;
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            if (glView == null) return;
+            android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                CharSequence p = root.getPackageName();
+                if (p != null) evaluate(p.toString());
+            }
+            main.postDelayed(this, 400);
+        }
+    };
 
     // Stats overlay
     private LinearLayout controls;
@@ -59,17 +74,39 @@ public class FilterAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkg = event.getPackageName();
-        if (pkg == null) return;
-        String p = pkg.toString();
-        // Keyboards and our own app don't change which game is "in front".
+        if (pkg != null) evaluate(pkg.toString());
+    }
+
+    /**
+     * Works out what is on top. The notification shade is not "leaving Roblox": the capture
+     * keeps running (it only ever contains Roblox, never the shade), but the filter overlay
+     * is hidden so you can use the shade.
+     */
+    private void evaluate(String p) {
+        boolean front = robloxInFront, shade = shadeOpen;
         if (p.equals(getPackageName())) {
-            robloxInFront = false;
+            front = false; shade = false;
         } else if (p.equals(Prefs.TARGET_PACKAGE)) {
-            robloxInFront = true;
+            front = true; shade = false;
+        } else if (p.equals("com.android.systemui")) {
+            if (front) shade = true;
         } else if (!p.contains("inputmethod") && !p.contains("keyboard")) {
-            robloxInFront = false;
+            front = false; shade = false;
         }
+        if (front == robloxInFront && shade == shadeOpen) return;
+        if (shade && !shadeOpen) shadeOpenedUs = System.nanoTime() / 1000;
+        if (!shade) shadeOpenedUs = 0;
+        robloxInFront = front;
+        shadeOpen = shade;
         applyVisibility();
+    }
+
+    /** Take one filtered screenshot (works with the shade open: it grabs Roblox's own frame). */
+    void requestShot() {
+        main.post(() -> {
+            GlRenderer.shotRequested = true;
+            if (glView != null) glView.requestRender();
+        });
     }
 
     @Override
@@ -113,6 +150,8 @@ public class FilterAccessibilityService extends AccessibilityService {
             wm.addView(glView, params);
             addHud();
             addControls();
+            main.removeCallbacks(poll);
+            main.postDelayed(poll, 400);
             applyVisibility();
         });
     }
@@ -131,6 +170,7 @@ public class FilterAccessibilityService extends AccessibilityService {
                 controls = null;
             }
             main.removeCallbacks(hudTick);
+            main.removeCallbacks(poll);
             Pinger.stop();
             if (renderer != null) renderer.release();
             glView = null;
@@ -141,7 +181,7 @@ public class FilterAccessibilityService extends AccessibilityService {
     private void applyVisibility() {
         main.post(() -> {
             if (glView == null || wm == null) return;
-            params.alpha = robloxInFront ? 1f : 0f;
+            params.alpha = (robloxInFront && !shadeOpen) ? 1f : 0f;
             try { wm.updateViewLayout(glView, params); } catch (RuntimeException ignored) {}
             FilterService s = FilterService.instance;
             if (s != null) s.setActive(robloxInFront);
@@ -226,10 +266,10 @@ public class FilterAccessibilityService extends AccessibilityService {
 
     private void updateHudVisibility() {
         if (controls != null) {
-            controls.setVisibility(robloxInFront ? android.view.View.VISIBLE : android.view.View.GONE);
+            controls.setVisibility((robloxInFront && !shadeOpen) ? android.view.View.VISIBLE : android.view.View.GONE);
         }
         if (hudView == null) return;
-        boolean show = robloxInFront && Prefs.hud;
+        boolean show = robloxInFront && !shadeOpen && Prefs.hud;
         hudParams.alpha = show ? 1f : 0f;
         try { wm.updateViewLayout(hudView, hudParams); } catch (RuntimeException ignored) {}
         if (show) Pinger.start(); else Pinger.stop();
@@ -245,7 +285,7 @@ public class FilterAccessibilityService extends AccessibilityService {
         hudLastFrames = fr;
         Saver.onFps(robloxInFront, hudFps);
 
-        boolean show = robloxInFront && Prefs.hud;
+        boolean show = robloxInFront && !shadeOpen && Prefs.hud;
         if (hudParams != null && (hudParams.alpha > 0f) != show) updateHudVisibility();
         if (!show) return;
 

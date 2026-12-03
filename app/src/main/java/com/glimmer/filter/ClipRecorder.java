@@ -273,12 +273,13 @@ final class ClipRecorder {
 
     // ---------------------------------------------------------------- saving
 
-    void save(Context ctx, int seconds, Result cb) {
+    /** @param trimUs how far back from "now" the clip should end (0 = right up to the latest frame). */
+    void save(Context ctx, int seconds, long trimUs, Result cb) {
         Context app = ctx.getApplicationContext();
         new Thread(() -> {
             String msg;
             try {
-                msg = doSave(app, seconds);
+                msg = doSave(app, seconds, trimUs);
             } catch (Exception e) {
                 msg = "Couldn't save the clip: " + e.getMessage();
             }
@@ -286,7 +287,7 @@ final class ClipRecorder {
         }, "glimmer-clip").start();
     }
 
-    private String doSave(Context ctx, int seconds) throws Exception {
+    private String doSave(Context ctx, int seconds, long trimUs) throws Exception {
         ArrayList<Sample> v, a;
         synchronized (lock) {
             v = new ArrayList<>(video);
@@ -295,10 +296,15 @@ final class ClipRecorder {
         MediaFormat vf = videoFormat, af = audioFormat;
         if (vf == null || v.isEmpty()) return "Nothing recorded yet. Play for a few seconds first.";
 
-        long last = v.get(v.size() - 1).ptsUs;
+        long newest = v.get(v.size() - 1).ptsUs;
+        long last = newest - Math.max(0, trimUs);
+        int endIdx = -1;
+        for (int i = 0; i < v.size(); i++) if (v.get(i).ptsUs <= last) endIdx = i;
+        if (endIdx < 0) { endIdx = v.size() - 1; last = newest; } // not enough footage to trim
+        last = v.get(endIdx).ptsUs;
         long target = last - seconds * 1_000_000L;
         int start = -1;
-        for (int i = 0; i < v.size(); i++) {
+        for (int i = 0; i <= endIdx; i++) {
             Sample s = v.get(i);
             if ((s.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) continue;
             if (s.ptsUs <= target) start = i;
@@ -309,7 +315,9 @@ final class ClipRecorder {
 
         int ai = 0;
         while (ai < a.size() && a.get(ai).ptsUs < startPts) ai++;
-        boolean withAudio = af != null && ai < a.size();
+        int aEnd = ai;
+        while (aEnd < a.size() && a.get(aEnd).ptsUs <= last) aEnd++;
+        boolean withAudio = af != null && ai < aEnd;
 
         Uri uri = MediaOut.createVideo(ctx);
         if (uri == null) return "Couldn't create the video file.";
@@ -321,9 +329,9 @@ final class ClipRecorder {
                 m.start();
                 MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
                 int vi = start;
-                while (vi < v.size() || (at >= 0 && ai < a.size())) {
-                    boolean takeV = vi < v.size()
-                            && (at < 0 || ai >= a.size() || v.get(vi).ptsUs <= a.get(ai).ptsUs);
+                while (vi <= endIdx || (at >= 0 && ai < aEnd)) {
+                    boolean takeV = vi <= endIdx
+                            && (at < 0 || ai >= aEnd || v.get(vi).ptsUs <= a.get(ai).ptsUs);
                     Sample s = takeV ? v.get(vi++) : a.get(ai++);
                     bi.set(0, s.data.length, Math.max(0, s.ptsUs - startPts), s.flags);
                     m.writeSampleData(takeV ? vt : at, ByteBuffer.wrap(s.data), bi);
