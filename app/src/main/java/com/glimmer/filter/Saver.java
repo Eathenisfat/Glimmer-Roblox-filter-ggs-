@@ -1,0 +1,85 @@
+package com.glimmer.filter;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
+import android.os.PowerManager;
+
+/** Watches heat and battery, and tells the renderer how much to tone down the costly effects. */
+final class Saver {
+    static volatile float glowScale = 1f;
+    static volatile float sharpScale = 1f;
+    static volatile String reason = "";
+    static volatile int batteryPct = -1;
+    static volatile float batteryTempC = 0f;
+
+    private static boolean charging = false;
+    private static int thermal = 0;
+    private static PowerManager.OnThermalStatusChangedListener thermalListener;
+    private static BroadcastReceiver receiver;
+
+    static synchronized void start(Context c) {
+        stop(c);
+        Context app = c.getApplicationContext();
+        receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context ctx, Intent i) { readBattery(i); recompute(); }
+        };
+        Intent sticky = app.registerReceiver(receiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (sticky != null) readBattery(sticky);
+
+        PowerManager pm = app.getSystemService(PowerManager.class);
+        thermal = pm.getCurrentThermalStatus();
+        thermalListener = status -> { thermal = status; recompute(); };
+        pm.addThermalStatusListener(app.getMainExecutor(), thermalListener);
+        recompute();
+    }
+
+    static synchronized void stop(Context c) {
+        Context app = c.getApplicationContext();
+        if (receiver != null) {
+            try { app.unregisterReceiver(receiver); } catch (RuntimeException ignored) {}
+            receiver = null;
+        }
+        if (thermalListener != null) {
+            app.getSystemService(PowerManager.class).removeThermalStatusListener(thermalListener);
+            thermalListener = null;
+        }
+        glowScale = 1f;
+        sharpScale = 1f;
+        reason = "";
+    }
+
+    private static void readBattery(Intent i) {
+        int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        batteryPct = level < 0 ? -1 : Math.round(level * 100f / scale);
+        batteryTempC = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
+        int plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        charging = plugged != 0;
+    }
+
+    private static synchronized void recompute() {
+        float g = 1f, s = 1f;
+        String why = "";
+        int heat = thermal;
+        if (batteryTempC >= 44f) heat = Math.max(heat, PowerManager.THERMAL_STATUS_SEVERE);
+        else if (batteryTempC >= 41f) heat = Math.max(heat, PowerManager.THERMAL_STATUS_MODERATE);
+
+        if (heat >= PowerManager.THERMAL_STATUS_SEVERE) {
+            g = 0f; s = 0f; why = "very hot: glow and sharpen paused";
+        } else if (heat == PowerManager.THERMAL_STATUS_MODERATE) {
+            g = 0f; s = 0.5f; why = "hot: glow off, sharpen halved";
+        }
+        if (!charging && batteryPct >= 0) {
+            if (batteryPct <= 10) { g = 0f; s = 0f; why = "battery very low: glow and sharpen off"; }
+            else if (batteryPct <= 20 && g > 0f) { g = 0f; why = "battery low: glow off"; }
+        }
+        glowScale = g;
+        sharpScale = s;
+        reason = why;
+    }
+
+    private Saver() {}
+}

@@ -1,7 +1,12 @@
 package com.glimmer.filter;
 
 import android.accessibilityservice.AccessibilityService;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.widget.TextView;
 import android.opengl.GLSurfaceView;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,6 +27,21 @@ public class FilterAccessibilityService extends AccessibilityService {
     private GlRenderer renderer;
     private WindowManager.LayoutParams params;
     private boolean robloxInFront;
+
+    // Stats overlay
+    private TextView hudView;
+    private WindowManager.LayoutParams hudParams;
+    private long hudLastTick;
+    private int hudLastFrames;
+    private int hudFps;
+    private long playedMs;
+    private final Runnable hudTick = new Runnable() {
+        @Override public void run() {
+            if (hudView == null) return;
+            updateHud();
+            main.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     protected void onServiceConnected() {
@@ -85,6 +105,7 @@ public class FilterAccessibilityService extends AccessibilityService {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             params.alpha = 0f; // hidden until Roblox is in front
             wm.addView(glView, params);
+            addHud();
             applyVisibility();
         });
     }
@@ -94,6 +115,12 @@ public class FilterAccessibilityService extends AccessibilityService {
             if (glView != null && wm != null) {
                 try { wm.removeView(glView); } catch (RuntimeException ignored) {}
             }
+            if (hudView != null) {
+                try { wm.removeView(hudView); } catch (RuntimeException ignored) {}
+                hudView = null;
+            }
+            main.removeCallbacks(hudTick);
+            Pinger.stop();
             if (renderer != null) renderer.release();
             glView = null;
             renderer = null;
@@ -107,6 +134,68 @@ public class FilterAccessibilityService extends AccessibilityService {
             try { wm.updateViewLayout(glView, params); } catch (RuntimeException ignored) {}
             FilterService s = FilterService.instance;
             if (s != null) s.setActive(robloxInFront);
+            updateHudVisibility();
         });
+    }
+
+    private void addHud() {
+        hudView = new TextView(this);
+        hudView.setTextColor(Color.WHITE);
+        hudView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hudView.setTypeface(Typeface.MONOSPACE);
+        hudView.setBackgroundColor(0x99000000);
+        int pad = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 5,
+                getResources().getDisplayMetrics());
+        hudView.setPadding(pad * 2, pad, pad * 2, pad);
+        hudParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        hudParams.gravity = Gravity.TOP | Gravity.END;
+        hudParams.x = pad * 3;
+        hudParams.y = pad * 2;
+        hudParams.alpha = 0f;
+        wm.addView(hudView, hudParams);
+        hudLastTick = System.currentTimeMillis();
+        hudLastFrames = GlRenderer.frames;
+        main.removeCallbacks(hudTick);
+        main.postDelayed(hudTick, 1000);
+    }
+
+    private void updateHudVisibility() {
+        if (hudView == null) return;
+        boolean show = robloxInFront && Prefs.hud;
+        hudParams.alpha = show ? 1f : 0f;
+        try { wm.updateViewLayout(hudView, hudParams); } catch (RuntimeException ignored) {}
+        if (show) Pinger.start(); else Pinger.stop();
+    }
+
+    private void updateHud() {
+        long now = System.currentTimeMillis();
+        long dt = now - hudLastTick;
+        hudLastTick = now;
+        if (robloxInFront) playedMs += dt;
+        int fr = GlRenderer.frames;
+        if (dt > 0) hudFps = Math.round((fr - hudLastFrames) * 1000f / dt);
+        hudLastFrames = fr;
+
+        boolean show = robloxInFront && Prefs.hud;
+        if (hudParams != null && (hudParams.alpha > 0f) != show) updateHudVisibility();
+        if (!show) return;
+
+        int ping = Pinger.lastMs;
+        long secs = playedMs / 1000;
+        StringBuilder sb = new StringBuilder();
+        sb.append("Ping ").append(ping < 0 ? "--" : ping + "ms");
+        sb.append("  FPS ").append(hudFps);
+        sb.append("\n").append(Saver.batteryPct < 0 ? "--" : Saver.batteryPct + "%");
+        sb.append("  ").append(String.format("%.1f", Saver.batteryTempC)).append("\u00B0C");
+        sb.append("  ").append(String.format("%d:%02d:%02d", secs / 3600, (secs / 60) % 60, secs % 60));
+        if (Prefs.saver && !Saver.reason.isEmpty()) sb.append("\nSaver: ").append(Saver.reason);
+        hudView.setText(sb.toString());
     }
 }

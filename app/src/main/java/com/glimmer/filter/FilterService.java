@@ -79,6 +79,7 @@ public class FilterService extends Service {
             }
         }, main);
         instance = this;
+        Saver.start(this);
         a11y.startOverlay();
         return START_NOT_STICKY;
     }
@@ -113,6 +114,7 @@ public class FilterService extends Service {
         }
         FilterAccessibilityService a11y = FilterAccessibilityService.instance;
         if (a11y != null) a11y.stopOverlay();
+        Saver.stop(this);
         instance = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();

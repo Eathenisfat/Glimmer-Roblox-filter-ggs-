@@ -17,6 +17,8 @@ final class Prefs {
             {40, 64, 45, 45, 35, 45, 46},
             {20, 55, 60, 75, 20, 10, 52}};
 
+    static volatile boolean saver = true;
+    static volatile boolean hud = true;
     static final int[] progress = PRESETS[0].clone();
     /** Mapped shader values, read by the GL thread. */
     static volatile float[] values = map(progress);
@@ -30,7 +32,19 @@ final class Prefs {
         for (int i = 0; i < progress.length; i++) {
             progress[i] = s.getInt("p" + i, PRESETS[0][i]);
         }
+        saver = s.getBoolean("saver", true);
+        hud = s.getBoolean("hud", true);
         values = map(progress);
+    }
+
+    static void setSaver(Context c, boolean v) {
+        saver = v;
+        sp(c).edit().putBoolean("saver", v).apply();
+    }
+
+    static void setHud(Context c, boolean v) {
+        hud = v;
+        sp(c).edit().putBoolean("hud", v).apply();
     }
 
     static void set(Context c, int index, int p) {

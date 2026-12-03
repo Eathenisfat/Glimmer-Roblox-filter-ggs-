@@ -25,7 +25,8 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
     private static final float[] FLIP = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
     private static final float[] QUAD = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
 
-    private final Bitmap scene = makeScene();
+    private volatile Bitmap scene;
+    private volatile Bitmap pending;
     private final FloatBuffer quad;
     private int program, aPos, aTex, uMat, uTexel, uTex;
     private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright;
@@ -34,6 +35,8 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
 
     PreviewView(Context c) {
         super(c);
+        Bitmap saved = PreviewImage.loadSaved(c);
+        scene = saved != null ? saved : makeScene();
         quad = ByteBuffer.allocateDirect(QUAD.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(QUAD).position(0);
         setEGLContextClientVersion(2);
@@ -77,6 +80,12 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, scene, 0);
     }
 
+    /** Show a different image (null = built-in sample). Safe to call from the UI thread. */
+    void setImage(Bitmap b) {
+        pending = b != null ? b : makeScene();
+        requestRender();
+    }
+
     @Override
     public void onSurfaceChanged(GL10 gl, int w, int h) {
         width = Math.max(2, w);
@@ -85,6 +94,13 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
 
     @Override
     public void onDrawFrame(GL10 gl) {
+        Bitmap next = pending;
+        if (next != null) {
+            pending = null;
+            scene = next;
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, next, 0);
+        }
         GLES20.glClearColor(0.08f, 0.08f, 0.1f, 1f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         int half = (width - 4) / 2;
@@ -100,7 +116,8 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
         GLES20.glUniform1i(uTex, 0);
         GLES20.glUniformMatrix4fv(uMat, 1, false, FLIP, 0);
-        GLES20.glUniform2f(uTexel, 1f / scene.getWidth(), 1f / scene.getHeight());
+        Bitmap s = scene;
+        GLES20.glUniform2f(uTexel, 1f / s.getWidth(), 1f / s.getHeight());
         GLES20.glUniform1f(uSharpen, v[0]);
         GLES20.glUniform1f(uContrast, v[1]);
         GLES20.glUniform1f(uSat, v[2]);

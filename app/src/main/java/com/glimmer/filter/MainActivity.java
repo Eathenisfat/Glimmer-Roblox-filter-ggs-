@@ -12,6 +12,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -21,6 +22,7 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
 
     private static final int REQ_CAPTURE = 100;
+    private static final int REQ_IMAGE = 101;
 
     private final SeekBar[] bars = new SeekBar[Prefs.NAMES.length];
     private PreviewView preview;
@@ -55,6 +57,22 @@ public class MainActivity extends Activity {
         int pw = getResources().getDisplayMetrics().widthPixels - dp(40);
         root.addView(preview, new LinearLayout.LayoutParams(pw, (int) (pw / 2f * 9f / 16f)));
 
+        LinearLayout imgRow = new LinearLayout(this);
+        imgRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button pick = button("Use my screenshot");
+        pick.setAllCaps(false);
+        pick.setOnClickListener(v -> startActivityForResult(
+                new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), REQ_IMAGE));
+        Button sample = button("Use sample");
+        sample.setAllCaps(false);
+        sample.setOnClickListener(v -> {
+            PreviewImage.clear(this);
+            preview.setImage(null);
+        });
+        imgRow.addView(pick, new LinearLayout.LayoutParams(0, -2, 1f));
+        imgRow.addView(sample, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(imgRow);
+
         status = text("", 14, 0xFFFFD166, false);
         status.setPadding(0, dp(16), 0, dp(8));
         root.addView(status);
@@ -74,6 +92,22 @@ public class MainActivity extends Activity {
         root.addView(text("Open Roblox first. When Android asks, choose \"A single app\" and pick Roblox. "
                 + "Then switch to Roblox; the filter turns on and off by itself.",
                 12, 0xFF999999, false));
+
+        root.addView(text("Extras", 18, Color.WHITE, true));
+        CheckBox hud = new CheckBox(this);
+        hud.setText("Stats overlay in game (ping, FPS, battery, temperature, time)");
+        hud.setTextColor(0xFFDDDDDD);
+        hud.setChecked(Prefs.hud);
+        hud.setOnCheckedChangeListener((cb, on) -> Prefs.setHud(this, on));
+        root.addView(hud);
+        CheckBox saver = new CheckBox(this);
+        saver.setText("Auto battery/heat saver (turns off glow/sharpen when hot or low battery)");
+        saver.setTextColor(0xFFDDDDDD);
+        saver.setChecked(Prefs.saver);
+        saver.setOnCheckedChangeListener((cb, on) -> Prefs.setSaver(this, on));
+        root.addView(saver);
+        root.addView(text("Ping is the connection time from your phone to Roblox, not the game "
+                + "server's own number.", 12, 0xFF999999, false));
 
         root.addView(text("Presets", 18, Color.WHITE, true));
         LinearLayout presets = new LinearLayout(this);
@@ -146,6 +180,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
+        if (req == REQ_IMAGE && result == RESULT_OK && data != null && data.getData() != null) {
+            android.graphics.Bitmap bmp = PreviewImage.fromUri(this, data.getData());
+            if (bmp != null) preview.setImage(bmp);
+            else Toast.makeText(this, "Couldn't open that image.", Toast.LENGTH_LONG).show();
+            return;
+        }
         if (req == REQ_CAPTURE && result == RESULT_OK && data != null) {
             Intent i = new Intent(this, FilterService.class)
                     .setAction(FilterService.ACTION_START)
@@ -160,7 +200,8 @@ public class MainActivity extends Activity {
         boolean a11yOn = FilterAccessibilityService.instance != null;
         boolean running = FilterService.isRunning();
         status.setText("Accessibility service: " + (a11yOn ? "on" : "off")
-                + "\nFilter: " + (running ? "running" : "stopped"));
+                + "\nFilter: " + (running ? "running" : "stopped")
+                + (running && Prefs.saver && !Saver.reason.isEmpty() ? "\nSaver: " + Saver.reason : ""));
         startStop.setText(running ? "Stop filter" : "2. Start filter");
     }
 

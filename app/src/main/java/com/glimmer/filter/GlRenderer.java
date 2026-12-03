@@ -83,6 +83,10 @@ final class GlRenderer implements GLSurfaceView.Renderer {
             -1f,  1f, 0f, 1f,
              1f,  1f, 1f, 1f};
 
+    /** Frames drawn so far; the HUD turns this into FPS. */
+    static volatile int frames;
+    private final float[] eff = new float[7];
+
     private final GLSurfaceView view;
     private final Callback callback;
     private final FloatBuffer quad;
@@ -158,6 +162,12 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniform2f(uTexel, 1f / width, 1f / height);
 
         float[] v = Prefs.values;
+        System.arraycopy(v, 0, eff, 0, 7);
+        if (Prefs.saver) {
+            eff[0] *= Saver.sharpScale;
+            eff[4] *= Saver.glowScale;
+        }
+        v = eff;
         GLES20.glUniform1f(uSharpen, v[0]);
         GLES20.glUniform1f(uContrast, v[1]);
         GLES20.glUniform1f(uSat, v[2]);
@@ -173,6 +183,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quad);
         GLES20.glEnableVertexAttribArray(aTex);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        frames++;
     }
 
     void release() {
