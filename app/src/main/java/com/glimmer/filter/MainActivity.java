@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private CheckBox hudCheck;
     private Button profileBtn, manageBtn;
     private TextView updateBanner;
+    private TextView aiStatus;
     private String updatePage;
 
     @Override
@@ -382,6 +383,31 @@ public class MainActivity extends Activity {
                 + "The last " + Sessions.KEEP + " are kept. Sessions under 20 seconds are skipped.",
                 12, Theme.small, false));
 
+        adv.addView(text("AI look (needs your own API key)", 18, Theme.title, true));
+        TextView aiNeed = text("You need your OWN key to use this. It does nothing without one. "
+                + "Works with Gemini (Google), ChatGPT (OpenAI), Claude (Anthropic), or Ollama on your own "
+                + "computer (no key, but you need its address). A ChatGPT or Claude chat subscription is not "
+                + "an API key: get a key from the service's developer site.", 13, Theme.warn, true);
+        adv.addView(aiNeed);
+        adv.addView(text("When you tap \"AI look\" in the Glimmer notification, the AI sees one picture of "
+                + "your game and sets Glimmer's filter sliders to match a mood you choose (shiny ground, "
+                + "darker horror, ...). It only sets Glimmer's sliders. It never controls the game, and the "
+                + "filter still can't add real reflections or shadows.", 12, Theme.small, false));
+        aiStatus = text("", 13, Theme.body, false);
+        adv.addView(aiStatus);
+        LinearLayout aiRow = new LinearLayout(this);
+        aiRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button aiSetup = button("Set up AI look");
+        aiSetup.setAllCaps(false);
+        aiSetup.setOnClickListener(v -> showAiSetup());
+        Button aiTest = button("Test connection");
+        aiTest.setAllCaps(false);
+        aiTest.setOnClickListener(v -> testAi());
+        aiRow.addView(aiSetup, new LinearLayout.LayoutParams(0, -2, 1f));
+        aiRow.addView(aiTest, new LinearLayout.LayoutParams(0, -2, 1f));
+        adv.addView(aiRow);
+        refreshAi();
+
         adv.addView(text("Appearance", 18, Theme.title, true));
         adv.addView(radioRow(Theme.NAMES, Prefs.themeMode(this), i -> {
             if (i == Prefs.themeMode(this)) return;
@@ -479,6 +505,209 @@ public class MainActivity extends Activity {
         } catch (RuntimeException e) {
             Toast.makeText(this, "No browser found. Go to: " + url, Toast.LENGTH_LONG).show();
         }
+    }
+
+
+    // ---- AI look ----
+
+    private void refreshAi() {
+        if (aiStatus == null) return;
+        int p = Prefs.aiProvider;
+        boolean hasSetup = AiApi.needsKey(p) ? !Prefs.aiKey().isEmpty() : !Prefs.aiUrl.isEmpty();
+        if (!hasSetup) {
+            aiStatus.setText("Not set up yet. Service: " + AiApi.NAMES[p] + ". "
+                    + (AiApi.needsKey(p) ? "No key saved." : "No address saved."));
+        } else {
+            String style = Prefs.aiStyle == AiLook.CUSTOM
+                    ? "custom: " + (Prefs.aiCustom.isEmpty() ? "(empty)" : Prefs.aiCustom)
+                    : AiLook.STYLE_NAMES[Prefs.aiStyle];
+            aiStatus.setText("Service: " + AiApi.NAMES[p] + (AiApi.needsKey(p) ? ", key saved" : "")
+                    + ". Model: " + Prefs.aiModel() + ". Style: " + style + "."
+                    + (Prefs.aiConsent ? "" : " (Not turned on yet: open Set up and tap Save.)"));
+        }
+    }
+
+    private void showAiSetup() {
+        final int n = AiApi.NAMES.length;
+        // Local copies so switching service in the dialog doesn't lose what you typed for another one.
+        final String[] newKeys = new String[n];
+        final String[] models = Prefs.aiModels.clone();
+        final int[] current = {Prefs.aiProvider};
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+
+        TextView need = text("You need your own API key for this. It does nothing without one.", 13, Theme.warn, true);
+        box.addView(need);
+
+        box.addView(text("Service", 13, Theme.body, true));
+        final android.widget.Spinner service = new android.widget.Spinner(this);
+        service.setAdapter(new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, AiApi.NAMES));
+        service.setSelection(current[0]);
+        box.addView(service);
+        final TextView where = text("", 12, Theme.small, false);
+        box.addView(where);
+
+        final TextView keyLabel = text("API key", 13, Theme.body, true);
+        box.addView(keyLabel);
+        final android.widget.EditText key = new android.widget.EditText(this);
+        key.setSingleLine(true);
+        key.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(key);
+
+        final TextView urlLabel = text("Address of your computer running Ollama", 13, Theme.body, true);
+        box.addView(urlLabel);
+        final android.widget.EditText url = new android.widget.EditText(this);
+        url.setSingleLine(true);
+        url.setHint("e.g. 192.168.1.5:11434");
+        url.setText(Prefs.aiUrl);
+        box.addView(url);
+        final TextView urlHelp = text("Not \"localhost\": on a phone that means the phone itself. Use your "
+                + "computer's address on the same Wi-Fi, and start Ollama so it accepts other devices "
+                + "(set OLLAMA_HOST=0.0.0.0). Pick a model that can see pictures, like llava. The picture "
+                + "goes to that computer over plain HTTP, so only use your own network.", 11, Theme.small, false);
+        box.addView(urlHelp);
+
+        box.addView(text("Model", 13, Theme.body, true));
+        final android.widget.EditText model = new android.widget.EditText(this);
+        model.setSingleLine(true);
+        box.addView(model);
+        box.addView(text("It must be a model that can look at pictures. Change it if the test says the name is unknown.",
+                11, Theme.small, false));
+
+        box.addView(text("Style", 13, Theme.body, true));
+        final android.widget.Spinner style = new android.widget.Spinner(this);
+        style.setAdapter(new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, AiLook.STYLE_NAMES));
+        style.setSelection(Prefs.aiStyle);
+        box.addView(style);
+
+        box.addView(text("Your own style (used when Style is Custom)", 13, Theme.body, true));
+        final android.widget.EditText custom = new android.widget.EditText(this);
+        custom.setHint("e.g. spooky swamp at night, wet and glossy");
+        custom.setText(Prefs.aiCustom);
+        custom.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(300)});
+        box.addView(custom);
+
+        // Shows the right fields for the chosen service.
+        final Runnable showFor = () -> {
+            int p = current[0];
+            boolean ollama = !AiApi.needsKey(p);
+            keyLabel.setVisibility(ollama ? View.GONE : View.VISIBLE);
+            key.setVisibility(ollama ? View.GONE : View.VISIBLE);
+            urlLabel.setVisibility(ollama ? View.VISIBLE : View.GONE);
+            url.setVisibility(ollama ? View.VISIBLE : View.GONE);
+            urlHelp.setVisibility(ollama ? View.VISIBLE : View.GONE);
+            where.setText(ollama ? "Ollama runs on your own computer: free, no key. Get it at ollama.com."
+                    : "Get a key at " + AiApi.KEY_WHERE[p] + ".");
+            key.setText("");
+            key.setHint(!Prefs.aiKeys[p].isEmpty() && newKeys[p] == null
+                    ? "Saved. Leave empty to keep it" : "Paste your " + AiApi.NAMES[p] + " key");
+            if (newKeys[p] != null) key.setText(newKeys[p]);
+            model.setText(models[p]);
+        };
+        showFor.run();
+        service.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View v, int pos, long id) {
+                if (pos == current[0]) return;
+                // remember what was typed for the service we're leaving
+                String k = key.getText().toString().trim();
+                if (!k.isEmpty()) newKeys[current[0]] = k;
+                models[current[0]] = model.getText().toString();
+                current[0] = pos;
+                showFor.run();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("AI look setup")
+                .setView(sv)
+                .setPositiveButton("Save", (d, w) -> {
+                    final int p = current[0];
+                    String k = key.getText().toString().trim();
+                    if (!k.isEmpty()) newKeys[p] = k;
+                    models[p] = model.getText().toString();
+                    final String u = url.getText().toString();
+                    final int st = style.getSelectedItemPosition();
+                    final String cu = custom.getText().toString();
+                    boolean ok = AiApi.needsKey(p)
+                            ? (newKeys[p] != null || !Prefs.aiKeys[p].isEmpty())
+                            : AiApi.ollamaBase(u) != null;
+                    if (!ok) {
+                        Toast.makeText(this, AiApi.needsKey(p)
+                                ? "You need a key for " + AiApi.NAMES[p] + " first."
+                                : "Enter the address of your Ollama computer first.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    Runnable save = () -> {
+                        Prefs.setAi(this, p, newKeys, models, u, st, cu);
+                        refreshAi();
+                    };
+                    if (!Prefs.aiConsent || p != Prefs.aiProvider) {
+                        aiNotice(p, () -> { Prefs.setAiConsent(this, true); save.run(); });
+                    } else {
+                        save.run();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Remove keys", (d, w) -> {
+                    Prefs.removeAiKeys(this);
+                    refreshAi();
+                    Toast.makeText(this, "All keys removed from this phone.", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    /** Before first use (and when switching service): say clearly where the picture goes. */
+    private void aiNotice(int provider, Runnable agreed) {
+        String where = AiApi.needsKey(provider)
+                ? "to " + AiApi.NAMES[provider] + ", using your key"
+                : "to the computer you entered, over your own network";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Before you turn this on")
+                .setMessage("When you tap \"AI look\" in the Glimmer notification, Glimmer sends ONE picture "
+                        + "of your Roblox game (without the filter, never your other apps or the notification "
+                        + "bar) and a short instruction " + where + ".\n\n"
+                        + "Nothing is sent until you tap."
+                        + (AiApi.needsKey(provider)
+                                ? " The service's own terms apply, and your key may be billed. "
+                                : " ")
+                        + "Keys are kept only on this phone and are never put in the debug log or bug reports.")
+                .setPositiveButton("I understand", (d, w) -> agreed.run())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Sends a tiny text-only message (no picture) to check the key, address and model name work. */
+    private void testAi() {
+        if (!Prefs.aiReady()) {
+            Toast.makeText(this, "Set up AI look and tap Save first. You need your own key.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Testing the connection...", Toast.LENGTH_SHORT).show();
+        final int provider = Prefs.aiProvider;
+        final String key = Prefs.aiKey(), model = Prefs.aiModel(), url = Prefs.aiUrl;
+        new Thread(() -> {
+            String msg;
+            try {
+                AiApi.Reply r = AiApi.call(provider, AiApi.build(provider, model, key, url,
+                        "Reply with the single word OK.", null));
+                msg = r.code == 200 ? "Works: " + AiApi.NAMES[provider] + " answered." : AiApi.explainFailure(provider, r);
+            } catch (Exception e) {
+                msg = "Something went wrong with the test.";
+            }
+            final String shown = msg;
+            runOnUiThread(() -> {
+                if (!isDestroyed()) Toast.makeText(this, shown, Toast.LENGTH_LONG).show();
+            });
+        }, "glimmer-ai-test").start();
     }
 
     // ---- Game profiles ----

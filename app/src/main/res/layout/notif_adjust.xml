@@ -214,6 +214,22 @@
             android:textSize="12sp"
             android:textColor="?android:attr/textColorPrimary"
             android:text="Profile &#9654;" />
+
+        <Button
+            android:id="@+id/notif_ai"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:textColor="?android:attr/textColorPrimary"
+            android:text="AI look" />
     </LinearLayout>
 
 </LinearLayout>
