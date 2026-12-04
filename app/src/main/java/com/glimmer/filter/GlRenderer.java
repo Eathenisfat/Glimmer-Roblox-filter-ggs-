@@ -24,16 +24,21 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         void onSurface(Surface surface, int width, int height);
     }
 
-    private static final String VERT =
+    static final String VERT =
             "attribute vec2 aPos;\n"
           + "attribute vec2 aTex;\n"
           + "uniform mat4 uMat;\n"
+          + "uniform float uHorizon;\n"
           + "varying vec2 vTex;\n"
           + "varying vec2 vUV;\n"
+          + "varying vec2 vRefl;\n"
+          + "varying float vHor;\n"
           + "void main(){\n"
           + "  gl_Position = vec4(aPos, 0.0, 1.0);\n"
           + "  vTex = (uMat * vec4(aTex, 0.0, 1.0)).xy;\n"
           + "  vUV = aTex;\n"
+          + "  vRefl = (uMat * vec4(aTex.x, 2.0 * uHorizon - aTex.y, 0.0, 1.0)).xy;\n"
+          + "  vHor = uHorizon;\n"
           + "}\n";
 
     static final String FRAG =
@@ -41,12 +46,21 @@ final class GlRenderer implements GLSurfaceView.Renderer {
           + "precision mediump float;\n"
           + "varying vec2 vTex;\n"
           + "varying vec2 vUV;\n"
+          + "varying vec2 vRefl;\n"
+          + "varying float vHor;\n"
           + "uniform samplerExternalOES uTex;\n"
           + "uniform vec2 uTexel;\n"
           + "uniform float uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright, uShadow, uHigh;\n"
+          + "uniform float uGloss, uTintS, uTintH, uGammaD, uGlowD, uHaze, uGrain, uChroma, uTime;\n"
           + "vec3 tap(vec2 o){ return texture2D(uTex, vTex + o * uTexel).rgb; }\n"
           + "void main(){\n"
-          + "  vec3 c = tap(vec2(0.0));\n"
+          + "  vec3 c;\n"
+          + "  if (uChroma > 0.001) {\n"
+          + "    vec2 fr = (vUV - 0.5) * uChroma * 6.0;\n"
+          + "    c = vec3(tap(fr).r, tap(vec2(0.0)).g, tap(-fr).b);\n"
+          + "  } else {\n"
+          + "    c = tap(vec2(0.0));\n"
+          + "  }\n"
           + "  if (uSharpen > 0.001) {\n"
           + "    vec3 n = tap(vec2(0.0,-1.0)); vec3 s = tap(vec2(0.0,1.0));\n"
           + "    vec3 w = tap(vec2(-1.0,0.0)); vec3 e = tap(vec2(1.0,0.0));\n"
@@ -58,25 +72,42 @@ final class GlRenderer implements GLSurfaceView.Renderer {
           + "    c = mix(c, sh, uSharpen);\n"
           + "  }\n"
           + "  if (uGlow > 0.001) {\n"
+          + "    float gs = 1.0 + uGlowD;\n"
           + "    vec3 g = vec3(0.0);\n"
-          + "    g += max(tap(vec2( 5.0, 0.0)) - 0.65, 0.0);\n"
-          + "    g += max(tap(vec2(-5.0, 0.0)) - 0.65, 0.0);\n"
-          + "    g += max(tap(vec2( 0.0, 5.0)) - 0.65, 0.0);\n"
-          + "    g += max(tap(vec2( 0.0,-5.0)) - 0.65, 0.0);\n"
-          + "    g += max(tap(vec2( 3.5, 3.5)) - 0.65, 0.0);\n"
-          + "    g += max(tap(vec2(-3.5, 3.5)) - 0.65, 0.0);\n"
-          + "    g += max(tap(vec2( 3.5,-3.5)) - 0.65, 0.0);\n"
-          + "    g += max(tap(vec2(-3.5,-3.5)) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 5.0, 0.0) * gs) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2(-5.0, 0.0) * gs) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 0.0, 5.0) * gs) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 0.0,-5.0) * gs) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 3.5, 3.5) * gs) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2(-3.5, 3.5) * gs) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2( 3.5,-3.5) * gs) - 0.65, 0.0);\n"
+          + "    g += max(tap(vec2(-3.5,-3.5) * gs) - 0.65, 0.0);\n"
           + "    c += g * 0.125 * uGlow * 1.6;\n"
+          + "  }\n"
+          + "  if (uGloss > 0.001 && vUV.y < vHor) {\n"
+          + "    float dep = clamp((vHor - vUV.y) / max(vHor, 0.01), 0.0, 1.0);\n"
+          + "    vec2 sx = vec2(2.0, 0.0) * uTexel;\n"
+          + "    vec3 rf = (texture2D(uTex, vRefl).rgb + texture2D(uTex, vRefl + sx).rgb + texture2D(uTex, vRefl - sx).rgb) / 3.0;\n"
+          + "    float rl = dot(rf, vec3(0.2126, 0.7152, 0.0722));\n"
+          + "    float fr2 = (1.0 - dep) * (1.0 - dep);\n"
+          + "    c = mix(c, rf, 0.5 * uGloss * fr2 * smoothstep(0.2, 0.7, rl)) + vec3(0.02 * uGloss * fr2);\n"
           + "  }\n"
           + "  c.r += uWarm * 0.07; c.b -= uWarm * 0.07; c.g += uWarm * 0.015;\n"
           + "  float tl = dot(clamp(c, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));\n"
           + "  c += uShadow * 0.22 * (1.0 - smoothstep(0.0, 0.55, tl));\n"
           + "  c += uHigh * 0.22 * smoothstep(0.45, 1.0, tl);\n"
+          + "  c += vec3(uTintS * 0.06, 0.0, -uTintS * 0.06) * (1.0 - smoothstep(0.0, 0.6, tl));\n"
+          + "  c += vec3(uTintH * 0.06, 0.0, -uTintH * 0.06) * smoothstep(0.4, 1.0, tl);\n"
+          + "  if (abs(uGammaD) > 0.001) c = pow(max(c, vec3(0.0)), vec3(1.0 / (1.0 + uGammaD)));\n"
           + "  c = (c - 0.5) * uContrast + 0.5;\n"
           + "  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
           + "  c = mix(vec3(l), c, uSat);\n"
           + "  c *= uBright;\n"
+          + "  c = mix(c, vec3(0.72, 0.78, 0.88), uHaze * (0.25 + 0.75 * vUV.y) * 0.5);\n"
+          + "  if (uGrain > 0.001) {\n"
+          + "    float nz = fract(sin(dot(vUV * 400.0 + uTime, vec2(12.9898, 78.233))) * 43758.5453);\n"
+          + "    c += (nz - 0.5) * uGrain * 0.25;\n"
+          + "  }\n"
           + "  float d = length((vUV - 0.5) * vec2(1.25, 1.0));\n"
           + "  c *= 1.0 - uVig * smoothstep(0.35, 0.85, d);\n"
           + "  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);\n"
@@ -98,6 +129,9 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     /** Set to ask for one frame without the filter, for the AI look; delivered to aiSink on the GL thread. */
     static volatile boolean aiRequested;
     static volatile java.util.function.Consumer<Bitmap> aiSink;
+    /** Claude's picture request: 0 none, 1 plain frame, 2 frame with the filter. Delivered to grabSink on the GL thread. */
+    static volatile int grabMode;
+    static volatile java.util.function.Consumer<Bitmap> grabSink;
     /** Gets (filtered, original-or-null). */
     static volatile BiConsumer<Bitmap, Bitmap> shotSink;
     private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f};
@@ -109,6 +143,9 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     private final FloatBuffer quad;
     private final float[] texMatrix = new float[16];
 
+    private int[] fxLoc;
+    private final float[] fxEff = new float[Effects.COUNT];
+    private static final float[] NEUTRAL_FX = new float[Effects.COUNT];
     private int program, aPos, aTex, uMat, uTexel, uTex;
     private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright, uShadow, uHigh;
     private int textureId;
@@ -140,6 +177,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         uBright = GLES20.glGetUniformLocation(program, "uBright");
         uShadow = GLES20.glGetUniformLocation(program, "uShadow");
         uHigh = GLES20.glGetUniformLocation(program, "uHigh");
+        fxLoc = locateFx(program);
 
         int[] tex = new int[1];
         GLES20.glGenTextures(1, tex, 0);
@@ -182,6 +220,14 @@ final class GlRenderer implements GLSurfaceView.Renderer {
             Bitmap plain = readPixels();
             java.util.function.Consumer<Bitmap> ai = aiSink;
             if (ai != null) ai.accept(plain); else plain.recycle();
+        }
+        int gm = grabMode;
+        if (gm != 0) {
+            grabMode = 0;
+            drawScene(gm == 1);
+            Bitmap grabbed = readPixels();
+            java.util.function.Consumer<Bitmap> gs = grabSink;
+            if (gs != null) gs.accept(grabbed); else grabbed.recycle();
         }
         if (shotRequested) {
             shotRequested = false;
@@ -268,6 +314,15 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniform1f(uShadow, v[7]);
         GLES20.glUniform1f(uHigh, v[8]);
 
+        // Extra effects (all post-processing on the picture; nothing touches Roblox itself).
+        float[] fx = neutral ? NEUTRAL_FX : Prefs.fxValues;
+        System.arraycopy(fx, 0, fxEff, 0, Effects.COUNT);
+        if (Prefs.saver && !neutral && Saver.glowScale == 0f) {
+            fxEff[0] = 0f; // when the phone is hot, drop the costly ones (ground gloss, color fringe)
+            fxEff[8] = 0f;
+        }
+        setFx(fxLoc, fxEff, (frames % 600) * 1.7f);
+
         quad.position(0);
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
         GLES20.glEnableVertexAttribArray(aPos);
@@ -275,6 +330,19 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quad);
         GLES20.glEnableVertexAttribArray(aTex);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    /** Finds the extra-effect uniforms (plus time) in a program. */
+    static int[] locateFx(int program) {
+        int[] loc = new int[Effects.COUNT + 1];
+        for (int i = 0; i < Effects.COUNT; i++) loc[i] = GLES20.glGetUniformLocation(program, Effects.UNIFORMS[i]);
+        loc[Effects.COUNT] = GLES20.glGetUniformLocation(program, "uTime");
+        return loc;
+    }
+
+    static void setFx(int[] loc, float[] fx, float time) {
+        for (int i = 0; i < Effects.COUNT; i++) GLES20.glUniform1f(loc[i], fx[i]);
+        GLES20.glUniform1f(loc[Effects.COUNT], time);
     }
 
     void release() {

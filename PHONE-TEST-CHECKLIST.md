@@ -70,6 +70,24 @@ Needs your own API key for Gemini, ChatGPT or Claude, or Ollama running on a com
 - [ ] Help > Send bug report does NOT contain your key or Ollama address (it only says "key set").
 - [ ] "Remove keys" clears all of them.
 
+## Extra effects (new in 0.4)
+- [ ] Advanced settings > Extra effects has 9 sliders. Ground gloss shows a soft mirrored reflection on the lower part of the screen (move Horizon height to match where the ground meets the sky in your game).
+- [ ] Shadow/Highlight tint, Gamma, Glow size, Haze, Film grain and Color fringe each visibly do something; "Turn all extra effects off" restores the normal look.
+- [ ] The game still looks normal with all extra effects off, and the phone doesn't get noticeably hotter or laggier with them on (try Quality Medium if it does).
+
+## Claude connection (new in 0.4)
+Needs a Claude account. Way 1 needs Claude Code on a computer on your Wi-Fi.
+- [ ] Advanced settings > Claude connection: tick "Allow Claude to connect" and read the notice. The box shows your phone's address and a masked token. "Copy token" and "Copy live prompt" work.
+- [ ] In the notification (4th row), "Claude: off" becomes "Claude: on" and the status line says Claude is connected. Turning the filter off turns it back off.
+- [ ] From a computer on the same Wi-Fi, `curl -i http://PHONE_IP:8765/` without the token gives 401; with `-H "Authorization: Bearer TOKEN"` it says the connection is on.
+- [ ] Claude Code (command from the app): "use glimmer to show me the status" works; "get a frame" shows a picture of your game.
+- [ ] Claude can change the look: ask for "shiny ground" and a "darker horror" look; sliders and effects in the app update. The look slides in smoothly.
+- [ ] Live: paste the live prompt; Claude keeps adjusting as you move. Stop it; nothing keeps running on the phone.
+- [ ] "New token" makes the old token stop working (401).
+- [ ] Wrong token 10 times quickly makes the phone answer "429" for a minute.
+- [ ] Help > Send bug report shows "Claude tool: ..." lines but never the token or any picture.
+- [ ] Optional: the tunnel way (see CLAUDE-CONNECTION.md) from the Claude app or website.
+
 ## Stats overlay and graphs (new in 0.3)
 - [ ] "Minimal" shows only a big FPS number.
 - [ ] "Battery drain per hour" is on the Show list (off by default). It shows "--%/h" for the first several minutes, then a number; "Charging" when plugged in.

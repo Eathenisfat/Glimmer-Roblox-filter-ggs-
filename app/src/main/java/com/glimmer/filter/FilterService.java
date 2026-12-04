@@ -38,6 +38,7 @@ public class FilterService extends Service {
     static final String ACTION_PROFILE_NEXT = "com.glimmer.filter.PROFILE_NEXT";
     static final String ACTION_AI = "com.glimmer.filter.AI";
     static final String ACTION_AI_LIVE = "com.glimmer.filter.AI_LIVE";
+    static final String ACTION_MCP = "com.glimmer.filter.MCP_TOGGLE";
     private static final int NOTIF_ID = 1;
     /** How far one +/- tap moves a slider (0..100). */
     private static final int SLIDER_STEP = 4;
@@ -52,7 +53,7 @@ public class FilterService extends Service {
     private MediaProjection projection;
     private VirtualDisplay display;
     private Surface surface;
-    private boolean active;
+    private volatile boolean active; // read from the Claude connection threads too
 
     static boolean isRunning() {
         return instance != null;
@@ -65,6 +66,14 @@ public class FilterService extends Service {
             return START_NOT_STICKY;
         }
         String act = intent.getAction();
+        if (ACTION_MCP.equals(act)) {
+            if (projection == null) {
+                if (instance != this) stopSelf();
+                return START_NOT_STICKY;
+            }
+            toggleMcp();
+            return START_NOT_STICKY;
+        }
         if (ACTION_AI.equals(act) || ACTION_AI_LIVE.equals(act)) {
             if (projection == null) {
                 if (instance != this) stopSelf();
@@ -178,13 +187,15 @@ public class FilterService extends Service {
         RemoteViews rv = new RemoteViews(getPackageName(), R.layout.notif_adjust);
         rv.setTextViewText(R.id.notif_title, aiNote != null ? aiNote : "Filter: " + presetLabel());
         String profile = Prefs.activeProfileName(this);
-        rv.setTextViewText(R.id.notif_status, aiResult != null ? aiResult : "Bright " + signed(Prefs.progress[Presets.BRIGHTNESS] - 50)
+        rv.setTextViewText(R.id.notif_status, (mcp != null && mcp.isRunning() ? "Claude is connected (port " + mcp.port() + "). " : "")
+                + (aiResult != null ? aiResult : "Bright " + signed(Prefs.progress[Presets.BRIGHTNESS] - 50)
                 + "  \u00B7  Contrast " + signed(Prefs.progress[CONTRAST] - 50)
                 + "  \u00B7  Warmth " + signed(Prefs.progress[WARMTH] - 50)
-                + "  \u00B7  " + (profile == null ? "No profile" : profile));
+                + "  \u00B7  " + (profile == null ? "No profile" : profile)));
         rv.setTextViewText(R.id.notif_saver, "Saver: " + (Prefs.saver ? "on" : "off"));
         rv.setTextViewText(R.id.notif_hud, "Stats: " + (Prefs.hud ? "on" : "off"));
         rv.setTextViewText(R.id.notif_ai_live, "AI live: " + (aiLive ? "on" : "off"));
+        rv.setTextViewText(R.id.notif_mcp, "Claude: " + (mcp != null && mcp.isRunning() ? "on" : "off"));
         rv.setOnClickPendingIntent(R.id.notif_prev, service(4, ACTION_PRESET_PREV));
         rv.setOnClickPendingIntent(R.id.notif_next, service(5, ACTION_PRESET_NEXT));
         rv.setOnClickPendingIntent(R.id.notif_dim, service(6, ACTION_BRIGHT_DOWN));
@@ -198,6 +209,7 @@ public class FilterService extends Service {
         rv.setOnClickPendingIntent(R.id.notif_profile, service(14, ACTION_PROFILE_NEXT));
         rv.setOnClickPendingIntent(R.id.notif_ai, service(15, ACTION_AI));
         rv.setOnClickPendingIntent(R.id.notif_ai_live, service(16, ACTION_AI_LIVE));
+        rv.setOnClickPendingIntent(R.id.notif_mcp, service(17, ACTION_MCP));
 
         Notification.Builder nb = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
@@ -275,6 +287,89 @@ public class FilterService extends Service {
         DebugLog.log("Notification change: " + act.substring(act.lastIndexOf('.') + 1) + " -> "
                 + presetLabel() + ", sliders " + java.util.Arrays.toString(Prefs.progress));
         getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification());
+    }
+
+    // ---- Claude connection (MCP) ----
+
+    private McpServer mcp;
+    private final Object grabLock = new Object();
+
+    /** Lets Claude's tools use the running filter. */
+    private final GlimmerTools.Bridge toolsBridge = new GlimmerTools.Bridge() {
+        @Override public boolean isActive() { return active && projection != null; }
+
+        @Override public android.graphics.Bitmap grabFrame(boolean filtered) throws Exception {
+            FilterAccessibilityService a = FilterAccessibilityService.instance;
+            if (!isActive() || a == null) {
+                throw new IllegalArgumentException("Roblox isn't in front right now, so there is no picture. "
+                        + "Ask the player to go back to the game.");
+            }
+            synchronized (grabLock) {
+                final android.graphics.Bitmap[] box = new android.graphics.Bitmap[1];
+                final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                GlRenderer.grabSink = b -> { box[0] = b; latch.countDown(); };
+                GlRenderer.grabMode = filtered ? 2 : 1;
+                a.requestGrab();
+                if (!latch.await(8, java.util.concurrent.TimeUnit.SECONDS)) {
+                    GlRenderer.grabMode = 0;
+                    GlRenderer.grabSink = null;
+                    throw new IllegalArgumentException("Couldn't grab a picture (is the screen frozen or off?). Try again.");
+                }
+                GlRenderer.grabSink = null;
+                return box[0];
+            }
+        }
+
+        @Override public void rampTo(int[] sliders, int millis) {
+            main.post(() -> {
+                aiResult = null;
+                FilterService.this.rampTo(sliders, millis); // (the service's method, not this one)
+            });
+        }
+
+        @Override public void refreshNotification() { FilterService.this.refreshNotification(); }
+    };
+
+    private void toggleMcp() {
+        if (mcp != null && mcp.isRunning()) {
+            stopMcp();
+            toast("Claude connection is off.");
+            refreshNotification();
+            return;
+        }
+        if (!Prefs.mcpAllowed || Prefs.mcpToken.isEmpty()) {
+            toast("Allow the Claude connection in Glimmer first: Advanced settings > Claude connection.");
+            return;
+        }
+        // Opening a network port can be refused on the main thread, so do it on a background one.
+        new Thread(() -> {
+            McpServer s = null;
+            String failure = null;
+            try {
+                s = new McpServer(new GlimmerTools(this, toolsBridge), Prefs.mcpToken,
+                        UpdateCheck.localVersion(this), DebugLog::log);
+                s.start(Prefs.mcpPort);
+            } catch (java.io.IOException e) {
+                DebugLog.log("MCP: couldn't start: " + e.getClass().getSimpleName());
+                failure = "Couldn't start the Claude connection. Is port " + Prefs.mcpPort + " already in use?";
+                s = null;
+            }
+            final McpServer started = s;
+            final String error = failure;
+            main.post(() -> {
+                if (error != null) { toast(error); return; }
+                if (projection == null) { started.stop(); return; } // the filter stopped meanwhile
+                mcp = started;
+                toast("Claude connection is on (port " + started.port() + "). Claude can now see your game and change the filter.");
+                refreshNotification();
+            });
+        }, "glimmer-mcp-start").start();
+    }
+
+    private void stopMcp() {
+        if (mcp != null) { mcp.stop(); mcp = null; }
+        GlRenderer.grabMode = 0;
+        GlRenderer.grabSink = null;
     }
 
     // ---- AI look ----
@@ -463,21 +558,29 @@ public class FilterService extends Service {
     // Slide to a new look over about a second instead of jumping, so live updates aren't jarring.
     private int[] rampFrom, rampTarget;
     private int rampStep;
+    private int rampSteps = 10;
+    private int rampDelay = 100;
     private static final int RAMP_STEPS = 10;
     private final Runnable rampTick = new Runnable() {
         @Override public void run() {
             rampStep++;
             int[] now = new int[rampTarget.length];
             for (int i = 0; i < now.length; i++) {
-                now[i] = rampFrom[i] + Math.round((rampTarget[i] - rampFrom[i]) * (rampStep / (float) RAMP_STEPS));
+                now[i] = rampFrom[i] + Math.round((rampTarget[i] - rampFrom[i]) * (rampStep / (float) rampSteps));
             }
             Prefs.applyValues(FilterService.this, now);
-            if (rampStep < RAMP_STEPS) main.postDelayed(this, 100); else refreshNotification();
+            if (rampStep < rampSteps) main.postDelayed(this, rampDelay); else refreshNotification();
         }
     };
 
     private void rampTo(int[] target) {
+        rampTo(target, RAMP_STEPS * 100);
+    }
+
+    private void rampTo(int[] target, int millis) {
         main.removeCallbacks(rampTick);
+        rampSteps = Math.max(1, Math.round(millis / 100f));
+        rampDelay = millis <= 0 ? 0 : Math.max(20, millis / rampSteps);
         rampFrom = Prefs.progress.clone();
         rampTarget = target.clone();
         rampStep = 0;
@@ -535,6 +638,7 @@ public class FilterService extends Service {
         GlRenderer.shotSink = null;
         GlRenderer.aiSink = null;
         aiBusy = false;
+        stopMcp(); // the Claude connection is always off when the filter starts and stops
         aiLive = false; // live mode is always off when the filter starts and stops
         main.removeCallbacks(liveTick);
         main.removeCallbacks(rampTick);

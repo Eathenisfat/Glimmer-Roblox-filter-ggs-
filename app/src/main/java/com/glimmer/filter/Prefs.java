@@ -68,8 +68,15 @@ final class Prefs {
     static volatile String aiCustom = "";
     /** The player has read the notice that a picture is sent to the chosen service when they tap. */
     static volatile boolean aiConsent = false;
+    // Claude connection (MCP). Off until the player allows it; the server only runs while the filter does.
+    static volatile boolean mcpAllowed = false;
+    static volatile String mcpToken = "";
+    static volatile int mcpPort = 8765;
     /** Index of the active game profile, or -1 for none. */
     static volatile int activeProfile = -1;
+    /** Extra effects (see Effects), stored as 0..100. */
+    static final int[] fxProgress = Effects.DEFAULT.clone();
+    static volatile float[] fxValues = Effects.map(fxProgress);
     static final int[] progress = PRESETS[0].clone();
     /** Mapped shader values, read by the GL thread. */
     static volatile float[] values = map(progress);
@@ -111,9 +118,14 @@ final class Prefs {
         aiLiveIdx = Math.max(0, Math.min(AiLook.LIVE_SECS.length - 1, s.getInt("aiLiveIdx", 2)));
         aiCustom = s.getString("aiCustom", "");
         aiConsent = s.getBoolean("aiConsent", false);
+        mcpAllowed = s.getBoolean("mcpAllowed", false);
+        mcpToken = s.getString("mcpToken", "");
+        mcpPort = Math.max(1024, Math.min(65535, s.getInt("mcpPort", 8765)));
         hudPos = Math.max(0, Math.min(3, s.getInt("hudPos", 1)));
         hudSize = Math.max(0, Math.min(2, s.getInt("hudSize", 1)));
         hudBg = Math.max(0, Math.min(100, s.getInt("hudBg", 60)));
+        for (int i = 0; i < Effects.COUNT; i++) fxProgress[i] = s.getInt("fx" + i, Effects.DEFAULT[i]);
+        fxValues = Effects.map(Effects.clamp(fxProgress));
         values = map(progress);
     }
 
@@ -209,6 +221,24 @@ final class Prefs {
         sp(c).edit().putInt("p" + index, p).apply();
         values = map(progress);
         saveToActiveProfile(c);
+    }
+
+    /** Sets all extra effects at once (kept in safe ranges). */
+    static synchronized void setFx(Context c, int[] v) {
+        int[] ok = Effects.clamp(v);
+        SharedPreferences.Editor e = sp(c).edit();
+        for (int i = 0; i < Effects.COUNT; i++) {
+            fxProgress[i] = ok[i];
+            e.putInt("fx" + i, ok[i]);
+        }
+        e.apply();
+        fxValues = Effects.map(fxProgress);
+    }
+
+    static void setFxOne(Context c, int index, int v) {
+        int[] now = fxProgress.clone();
+        now[index] = v;
+        setFx(c, now);
     }
 
     static void applyPreset(Context c, int preset) {
@@ -408,6 +438,33 @@ final class Prefs {
         aiUrl = "";
         aiConsent = false;
         e.remove("aiUrl").putBoolean("aiConsent", false).apply();
+    }
+
+    // ---- Claude connection (MCP) ----
+
+    static void setMcpAllowed(Context c, boolean v) {
+        mcpAllowed = v;
+        sp(c).edit().putBoolean("mcpAllowed", v).apply();
+        if (v) ensureMcpToken(c);
+    }
+
+    /** Makes a token the first time one is needed. */
+    static synchronized String ensureMcpToken(Context c) {
+        if (mcpToken.isEmpty()) {
+            mcpToken = McpAuth.newToken();
+            sp(c).edit().putString("mcpToken", mcpToken).apply();
+        }
+        return mcpToken;
+    }
+
+    static synchronized void regenerateMcpToken(Context c) {
+        mcpToken = McpAuth.newToken();
+        sp(c).edit().putString("mcpToken", mcpToken).apply();
+    }
+
+    static void setMcpPort(Context c, int port) {
+        mcpPort = Math.max(1024, Math.min(65535, port));
+        sp(c).edit().putInt("mcpPort", mcpPort).apply();
     }
 
     // ---- Update check ----
