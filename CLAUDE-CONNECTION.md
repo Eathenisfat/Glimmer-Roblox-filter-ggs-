@@ -49,6 +49,8 @@ cloudflared tunnel --url http://PHONE_IP:8765
 
 It prints an `https://something.trycloudflare.com` address. In Claude: **Settings > Connectors > Add custom connector**, use that address plus `/mcp`, and add the header `Authorization: Bearer YOURTOKEN`. Custom connectors need a paid Claude plan. The tunnel only forwards traffic, so it uses very little CPU, but it has to keep running while you want Claude to reach the phone. Claude itself does **not** run on your computer. Make a **New token** afterwards if you shared the address.
 
+**No computer, and tired of changing the address?** A free quick tunnel gets a new address every time. You can run the tunnel in Termux on the phone, and use a small free Cloudflare Worker to give Claude one address that never changes. Step-by-step: [`tools/claude-tunnel/README.md`](tools/claude-tunnel/README.md).
+
 I haven't been able to test any of the three ways end to end.
 
 ## Live mode

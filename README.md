@@ -87,6 +87,7 @@ The APK ends up in `app/build/outputs/apk/debug/`. The source is in `app/src/mai
 ### Tests
 
 - Unit tests (presets, profiles, smart saver, update check, battery drain): `ANDROID_HOME=/path/to/android-sdk gradle --no-daemon testDebugUnitTest`
+- Claude tunnel helper: `node tools/claude-tunnel/test/worker.test.mjs` and `bash tools/claude-tunnel/test/script.test.sh` (pretend Cloudflare, no account needed)
 - Shader check, no phone needed: `node tools/shader-check/check.js`. It compiles the filter shader in a browser (WebGL) and draws every preset and the extra effects on a test picture, and checks that "everything off" changes nothing and that ground gloss only touches the ground (`tools/shader-check/out/presets.png`). Needs Node and Playwright with Chromium. It can't catch problems that only show on a phone's GPU.
 
 The repo includes a debug signing key (`app/glimmer-debug.keystore`, the standard `android` password) so every build installs over the last one. It's only for test builds, not for a store release.
