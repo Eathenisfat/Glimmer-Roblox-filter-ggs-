@@ -22,6 +22,7 @@ final class DebugLog {
     private static final int MAX_LINES = 400;
     private static final ArrayDeque<String> lines = new ArrayDeque<>();
     private static final SimpleDateFormat TIME = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
+    private static final String CRASH_FLAG = "crashed.flag";
     private static File file;
     private static boolean crashHookSet;
 
@@ -41,6 +42,8 @@ final class DebugLog {
                 StringWriter sw = new StringWriter();
                 e.printStackTrace(new PrintWriter(sw));
                 log("CRASH on " + t.getName() + ": " + sw);
+                try { new File(c.getApplicationContext().getFilesDir(), CRASH_FLAG).createNewFile(); }
+                catch (Exception ignored) { }
                 if (prev != null) prev.uncaughtException(t, e);
             });
         }
@@ -78,6 +81,12 @@ final class DebugLog {
         for (String l : lines) sb.append(l).append('\n');
         if (lines.isEmpty()) sb.append("(empty)\n");
         return sb.toString();
+    }
+
+    /** True once after a crash, so the app can offer to send a bug report. */
+    static synchronized boolean takeCrashFlag(Context c) {
+        File f = new File(c.getApplicationContext().getFilesDir(), CRASH_FLAG);
+        return f.exists() && f.delete();
     }
 
     static synchronized void clear() {

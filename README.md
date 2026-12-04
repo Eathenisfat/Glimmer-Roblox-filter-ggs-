@@ -4,7 +4,7 @@ A picture filter for Roblox on Android made by claude. Glimmer makes the game lo
 
 It only changes what you see on your screen. It never touches the game itself, so it is **not a mod or an exploit** and doesn't fake your device type. Because it works on the finished picture, it can't add real shadows or reflections.
 
-> **Status: test version (v0.1.0).** It hasn't been tested on a phone yet, so expect bugs.
+> **Status: test version (v0.2.0).** It hasn't been tested on a phone yet, so expect bugs.
 
 ## What you need
 
@@ -13,7 +13,7 @@ It only changes what you see on your screen. It never touches the game itself, s
 
 ## Install
 
-1. Download the APK from [Releases](../../releases), or `Glimmer-debug.apk` in this repo.
+1. Download the APK from [Releases](../../releases).
 2. Open it and allow installing from this source if Android asks.
 3. If you have an older Glimmer (from before v0.1.0), uninstall it first. Newer versions install over v0.1.0.
 
@@ -33,15 +33,17 @@ A guide opens the first time you launch the app. In short:
 - Save your own presets, and share them as codes (`GLIMMER:Name:30,58,...`)
 - Live before/after preview, with your own screenshot if you like
 - Quality setting (Full, High, Medium, Low) for less lag and heat
+- Light, dark or automatic app theme
 
 **In game**
 - Stats overlay: ping, FPS, battery, temperature, time played. You choose what shows, which corner, the size and the background.
-- Battery/heat saver, plus an experimental smart saver that lowers effects when FPS drops
+- Battery/heat saver, plus an experimental smart saver that lowers effects when FPS drops and the phone is warm
 
 **Screenshots and clips**
 - Filtered screenshots in Pictures/Glimmer, optionally with the original too
 - Clips of the last 10–120 seconds in Movies/Glimmer: 720p or 1080p, 30 or 60 FPS
 - Clips record **Roblox's sound only, never your microphone**
+- Change preset (previous/next) and brightness from the expanded Glimmer notification without leaving the game
 - Use them from the Glimmer notification or the "Glimmer clip" and "Glimmer screenshot" Quick Settings tiles. Floating buttons are optional.
 - My clips screen: watch, share or delete clips
 - Optional vibration or sound when something saves
@@ -57,7 +59,7 @@ A guide opens the first time you launch the app. In short:
 
 ## Problems?
 
-Open Glimmer, scroll to **Help**, tap **Copy log** and send it to the developer. The log shows what Glimmer did (filter on/off, which app was in front, errors) and nothing else.
+Open Glimmer, scroll to **Help**, tap **Send bug report** (or **Copy log**) and send it to the developer. If Glimmer crashes it offers to send one the next time you open it. The log shows what Glimmer did (filter on/off, which app was in front, errors) and nothing else.
 
 **Known unknowns**
 - Roblox might block recording its sound. If a clip says "(sound was silent)", it probably does.

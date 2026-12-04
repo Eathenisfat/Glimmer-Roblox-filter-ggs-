@@ -10,7 +10,6 @@ import android.content.IntentSender;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
@@ -47,6 +46,7 @@ public class ClipsActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle b) {
+        Theme.apply(this); // must run before super.onCreate
         super.onCreate(b);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -54,11 +54,11 @@ public class ClipsActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("My clips");
         title.setTextSize(26);
-        title.setTextColor(Color.WHITE);
+        title.setTextColor(Theme.title);
         title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
         root.addView(title);
         empty = new TextView(this);
-        empty.setTextColor(0xFF999999);
+        empty.setTextColor(Theme.small);
         empty.setPadding(0, dp(12), 0, dp(12));
         root.addView(empty);
         list = new LinearLayout(this);
@@ -66,7 +66,7 @@ public class ClipsActivity extends Activity {
         root.addView(list);
 
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(0xFF15151C);
+        sv.setBackgroundColor(Theme.bg);
         sv.addView(root);
         setContentView(sv);
 
@@ -159,7 +159,7 @@ public class ClipsActivity extends Activity {
 
         ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        iv.setBackgroundColor(0xFF2A2A33);
+        iv.setBackgroundColor(Theme.tile);
         iv.setOnClickListener(v -> play(k));
         int w = getResources().getDisplayMetrics().widthPixels - dp(32);
         row.addView(iv, new LinearLayout.LayoutParams(w, w * 9 / 16));
@@ -169,7 +169,7 @@ public class ClipsActivity extends Activity {
         info.setText(DateFormat.format("MMM d, h:mm a", k.dateSecs * 1000L) + "  ·  "
                 + secs / 60 + ":" + String.format(java.util.Locale.US, "%02d", secs % 60) + "  ·  "
                 + Formatter.formatShortFileSize(this, k.bytes));
-        info.setTextColor(0xFFDDDDDD);
+        info.setTextColor(Theme.body);
         info.setPadding(0, dp(6), 0, 0);
         row.addView(info);
 

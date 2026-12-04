@@ -27,9 +27,9 @@ final class GraphView extends View {
         line.setStrokeWidth(2 * d);
         line.setStrokeJoin(Paint.Join.ROUND);
         line.setColor(color);
-        grid.setColor(0x33FFFFFF);
+        grid.setColor((Theme.small & 0x00FFFFFF) | 0x33000000); // faint lines, readable on light and dark
         grid.setStrokeWidth(d);
-        label.setColor(0xFF999999);
+        label.setColor(Theme.small);
         label.setTextSize(11 * d);
     }
 

@@ -7,17 +7,10 @@ import android.content.SharedPreferences;
 final class Prefs {
     static final String TARGET_PACKAGE = "com.roblox.client";
 
-    static final String[] NAMES = {
-            "Sharpen", "Contrast", "Saturation", "Warmth", "Glow", "Vignette", "Brightness",
-            "Shadows", "Highlights"};
-    static final int COUNT = NAMES.length;
-    static final String[] PRESET_NAMES = {"Off", "Vivid", "Crisp", "Cinematic", "Warm"};
-    static final int[][] PRESETS = {
-            {0, 50, 50, 50, 0, 0, 50, 50, 50},
-            {30, 58, 72, 55, 25, 0, 52, 50, 50},
-            {75, 56, 58, 50, 0, 0, 50, 50, 50},
-            {40, 64, 45, 45, 35, 45, 46, 50, 50},
-            {20, 55, 60, 75, 20, 10, 52, 50, 50}};
+    static final String[] NAMES = Presets.NAMES;
+    static final int COUNT = Presets.COUNT;
+    static final String[] PRESET_NAMES = Presets.PRESET_NAMES;
+    static final int[][] PRESETS = Presets.PRESETS;
 
     /** Render quality: share of full resolution the filter draws at. */
     static final String[] QUALITY_NAMES = {"Full", "High", "Medium", "Low"};
@@ -147,6 +140,15 @@ final class Prefs {
         sp(c).edit().putInt("quality", v).apply();
     }
 
+    /** 0 = follow the phone, 1 = light, 2 = dark. */
+    static int themeMode(Context c) {
+        return Math.max(0, Math.min(2, sp(c).getInt("theme", 0)));
+    }
+
+    static void setThemeMode(Context c, int v) {
+        sp(c).edit().putInt("theme", v).apply();
+    }
+
     static boolean guideDone(Context c) {
         return sp(c).getBoolean("guideDone", false);
     }
@@ -223,39 +225,13 @@ final class Prefs {
     // ---- Preset codes, e.g. "GLIMMER:Sunset:30,58,72,55,25,0,52,55,50" ----
 
     static String toCode(String name, int[] vals) {
-        StringBuilder sb = new StringBuilder("GLIMMER:");
-        sb.append(name.replace(":", "").replace("\n", " ").trim()).append(':');
-        for (int i = 0; i < vals.length; i++) {
-            if (i > 0) sb.append(',');
-            sb.append(vals[i]);
-        }
-        return sb.toString();
+        return Presets.encode(name, vals);
     }
 
     /** Reads a preset code. Returns null if it isn't one. Older 7-number codes work too. */
     static Custom fromCode(String code) {
-        if (code == null) return null;
-        code = code.trim();
-        int start = code.indexOf("GLIMMER:");
-        if (start < 0) return null;
-        String[] parts = code.substring(start + 8).split(":");
-        if (parts.length < 2) return null;
-        String name = parts[0].trim();
-        String[] nums = parts[1].trim().split("\\s*,\\s*");
-        if (nums.length < 7 || nums.length > COUNT) return null;
-        int[] vals = PRESETS[0].clone();
-        try {
-            for (int i = 0; i < nums.length; i++) {
-                int x = Integer.parseInt(nums[i].replaceAll("[^0-9-]", ""));
-                if (x < 0 || x > 100) return null;
-                vals[i] = x;
-            }
-        } catch (NumberFormatException e) {
-            return null;
-        }
-        if (name.isEmpty()) name = "Shared preset";
-        if (name.length() > 20) name = name.substring(0, 20);
-        return new Custom(name, vals);
+        Presets.Decoded d = Presets.decode(code);
+        return d == null ? null : new Custom(d.name, d.values);
     }
 
     static void applyValues(Context c, int[] vals) {
