@@ -18,12 +18,14 @@ final class Saver {
     private static boolean charging = false;
     private static int thermal = 0;
     private static final SmartLevel smart = new SmartLevel();
+    private static final DrainTracker drain = new DrainTracker();
     private static PowerManager.OnThermalStatusChangedListener thermalListener;
     private static BroadcastReceiver receiver;
 
     static synchronized void start(Context c) {
         stop(c);
         smart.reset();
+        drain.reset();
         Context app = c.getApplicationContext();
         receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ctx, Intent i) { readBattery(i); recompute(); }
@@ -58,8 +60,19 @@ final class Saver {
      * and the phone is warm (a slow game on a cool phone is not a heat problem).
      */
     static synchronized void onFps(boolean active, int fps) {
+        // Battery drain is only measured while you're playing.
+        if (active) drain.sample(System.currentTimeMillis(), batteryPct, charging); else drain.reset();
         if (!Prefs.smart) { smart.clearCounters(); return; }
         if (smart.onSecond(active, fps, SmartLevel.isWarm(batteryTempC, thermal))) recompute();
+    }
+
+    /** Battery percent used per hour while playing, or -1 until there is enough data. */
+    static synchronized float drainPerHour() {
+        return drain.perHour();
+    }
+
+    static boolean isCharging() {
+        return charging;
     }
 
     private static void readBattery(Intent i) {

@@ -34,6 +34,12 @@ public class MainActivity extends Activity {
     private Button startStop;
     private LinearLayout customBox;
     private LinearLayout sessionBox;
+    private Button a11yBtn;
+    private TextView a11yHint;
+    private CheckBox hudCheck;
+    private Button profileBtn, manageBtn;
+    private TextView updateBanner;
+    private String updatePage;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -52,189 +58,52 @@ public class MainActivity extends Activity {
                 + "Works by filtering the final picture, so it can't add real shadows or reflections.",
                 14, Theme.hint, false));
 
-        root.addView(text("Preview (sample scene)", 18, Theme.title, true));
-        LinearLayout labels = new LinearLayout(this);
-        labels.setOrientation(LinearLayout.HORIZONTAL);
-        TextView l1 = text("Normal", 12, Theme.hint, false);
-        TextView l2 = text("Filtered", 12, Theme.hint, false);
-        l2.setGravity(Gravity.END);
-        labels.addView(l1, new LinearLayout.LayoutParams(0, -2, 1f));
-        labels.addView(l2, new LinearLayout.LayoutParams(0, -2, 1f));
-        root.addView(labels);
-        preview = new PreviewView(this);
-        int pw = getResources().getDisplayMetrics().widthPixels - dp(40);
-        root.addView(preview, new LinearLayout.LayoutParams(pw, (int) (pw / 2f * 9f / 16f)));
-
-        LinearLayout imgRow = new LinearLayout(this);
-        imgRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button pick = button("Use my screenshot");
-        pick.setAllCaps(false);
-        pick.setOnClickListener(v -> startActivityForResult(
-                new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), REQ_IMAGE));
-        Button sample = button("Use sample");
-        sample.setAllCaps(false);
-        sample.setOnClickListener(v -> {
-            PreviewImage.clear(this);
-            preview.setImage(null);
-        });
-        imgRow.addView(pick, new LinearLayout.LayoutParams(0, -2, 1f));
-        imgRow.addView(sample, new LinearLayout.LayoutParams(0, -2, 1f));
-        root.addView(imgRow);
+        updateBanner = text("", 14, Theme.link, true);
+        updateBanner.setVisibility(View.GONE);
+        updateBanner.setOnClickListener(v -> openUpdatePage());
+        root.addView(updateBanner);
 
         status = text("", 14, Theme.warn, false);
         status.setPadding(0, dp(16), 0, dp(8));
         root.addView(status);
 
         Button a11y = button("1. Enable accessibility service");
+        a11yBtn = a11y;
         a11y.setOnClickListener(v -> {
             Toast.makeText(this, "Find \"Glimmer filter overlay\" and turn it on", Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
         root.addView(a11y);
-        root.addView(text("If it's greyed out: Settings > Apps > Glimmer > ⋮ menu > "
-                + "\"Allow restricted settings\", then try again.", 12, Theme.small, false));
+        a11yHint = text("If it's greyed out: Settings > Apps > Glimmer > ⋮ menu > "
+                + "\"Allow restricted settings\", then try again.", 12, Theme.small, false);
+        root.addView(a11yHint);
 
         startStop = button("2. Start filter");
+        startStop.setTextSize(18);
+        startStop.setMinimumHeight(dp(64));
         startStop.setOnClickListener(v -> toggle());
         root.addView(startStop);
         root.addView(text("Open Roblox first. When Android asks, choose \"A single app\" and pick Roblox. "
                 + "Then switch to Roblox; the filter turns on and off by itself.",
                 12, Theme.small, false));
 
-        root.addView(text("Appearance", 18, Theme.title, true));
-        root.addView(radioRow(Theme.NAMES, Prefs.themeMode(this), i -> {
-            if (i == Prefs.themeMode(this)) return;
-            Prefs.setThemeMode(this, i);
-            recreate();
-        }));
-        root.addView(text("Auto follows your phone's light/dark setting.", 12, Theme.small, false));
-
-        root.addView(text("Extras", 18, Theme.title, true));
-        CheckBox hud = new CheckBox(this);
-        hud.setText("Stats overlay in game (ping, FPS, battery, temperature, time)");
-        hud.setTextColor(Theme.body);
-        hud.setChecked(Prefs.hud);
-        hud.setOnCheckedChangeListener((cb, on) -> Prefs.setHud(this, on));
-        root.addView(hud);
-        CheckBox saver = new CheckBox(this);
-        saver.setText("Auto battery/heat saver (turns off glow/sharpen when hot or low battery)");
-        saver.setTextColor(Theme.body);
-        saver.setChecked(Prefs.saver);
-        saver.setOnCheckedChangeListener((cb, on) -> Prefs.setSaver(this, on));
-        root.addView(saver);
-        root.addView(text("Ping is the connection time from your phone to Roblox, not the game "
-                + "server's own number.", 12, Theme.small, false));
-
-        CheckBox smart = new CheckBox(this);
-        smart.setText("Smart saver (experimental): lowers effects when your FPS drops and the phone is warm");
-        smart.setTextColor(Theme.body);
-        smart.setChecked(Prefs.smart);
-        smart.setOnCheckedChangeListener((cb, on) -> Prefs.setSmart(this, on));
-        root.addView(smart);
-
-        CheckBox shot = new CheckBox(this);
-        shot.setText("Screenshot button in game (saves the filtered picture to Pictures/Glimmer)");
-        shot.setTextColor(Theme.body);
-        shot.setChecked(Prefs.shotBtn);
-        shot.setOnCheckedChangeListener((cb, on) -> Prefs.setShotBtn(this, on));
-        root.addView(shot);
-
-        CheckBox clip = new CheckBox(this);
-        clip.setText("Clip button: save the last seconds of play with game sound only (no mic)");
-        clip.setTextColor(Theme.body);
-        clip.setChecked(Prefs.clip);
-        clip.setOnCheckedChangeListener((cb, on) -> {
-            Prefs.setClip(this, on);
-            if (on) requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
-        });
-        root.addView(clip);
-
-        final TextView clipLabel = text("Clip length: " + Prefs.clipSecs + " s", 14, Theme.body, false);
-        root.addView(clipLabel);
-        SeekBar clipBar = new SeekBar(this);
-        clipBar.setMax(22); // 10..120 s in steps of 5
-        clipBar.setProgress((Prefs.clipSecs - 10) / 5);
-        clipBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
-                int secs = 10 + p * 5;
-                clipLabel.setText("Clip length: " + secs + " s");
-                if (fromUser) Prefs.setClipSecs(MainActivity.this, secs);
-            }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
-        });
-        root.addView(clipBar);
-        CheckBox fl = new CheckBox(this);
-        fl.setText("Also show floating buttons on screen (off = notification and Quick Settings tiles only)");
-        fl.setTextColor(Theme.body);
-        fl.setChecked(Prefs.floatBtns);
-        fl.setOnCheckedChangeListener((cb, on) -> Prefs.setFloatBtns(this, on));
-        root.addView(fl);
-        root.addView(text("Use Clip and Screenshot from the Glimmer notification (expand it), or add the "
-                + "\"Glimmer clip\" and \"Glimmer screenshot\" tiles: swipe down twice, tap the pencil, "
-                + "and drag them in. Changes to these options apply the next "
-                + "time you start the filter. Clips are kept in memory and include the filter; "
-                + "the audio is Roblox's sound only.", 12, Theme.small, false));
-
-        root.addView(text("Clip quality", 14, Theme.body, false));
-        root.addView(radioRow(Prefs.CLIP_RES_NAMES, Prefs.clipRes, i -> Prefs.setInt(this, "clipRes", i)));
-        root.addView(radioRow(new String[]{"30 FPS", "60 FPS"}, Prefs.clipFpsIdx,
-                i -> Prefs.setInt(this, "clipFps", i)));
-        root.addView(text("1080p and 60 FPS look better but use more memory while playing. "
-                + "If Quality (below) is lowered, clips can't be sharper than that. "
-                + "Applies the next time you start the filter.", 12, Theme.small, false));
-        Button myClips = button("My clips");
-        myClips.setAllCaps(false);
-        myClips.setOnClickListener(v -> startActivity(new Intent(this, ClipsActivity.class)));
-        root.addView(myClips);
-
-        root.addView(check("Vibrate when a clip or screenshot saves", Prefs.vibrate,
-                on -> Prefs.setBool(this, "vibrate", on)));
-        root.addView(check("Play a sound when a clip or screenshot saves", Prefs.sound,
-                on -> Prefs.setBool(this, "sound", on)));
-        root.addView(check("Also save the screenshot without the filter", Prefs.rawShot,
-                on -> Prefs.setBool(this, "rawShot", on)));
-
-        root.addView(text("Stats overlay", 18, Theme.title, true));
-        root.addView(text("Show:", 14, Theme.body, false));
-        for (int i = 0; i < Prefs.HUD_ITEMS.length; i++) {
-            final int idx = i;
-            root.addView(check(Prefs.HUD_ITEMS[i], Prefs.hudItem[i],
-                    on -> Prefs.setBool(this, "hudItem" + idx, on)));
-        }
-        root.addView(text("Position", 14, Theme.body, false));
-        LinearLayout posA = radioRow(new String[]{Prefs.HUD_POS_NAMES[0], Prefs.HUD_POS_NAMES[1]},
-                -1, null);
-        LinearLayout posB = radioRow(new String[]{Prefs.HUD_POS_NAMES[2], Prefs.HUD_POS_NAMES[3]},
-                -1, null);
-        linkPositions((android.widget.RadioGroup) posA, (android.widget.RadioGroup) posB);
-        root.addView(posA);
-        root.addView(posB);
-        root.addView(text("Size", 14, Theme.body, false));
-        root.addView(radioRow(Prefs.HUD_SIZE_NAMES, Prefs.hudSize, i -> Prefs.setInt(this, "hudSize", i)));
-        root.addView(text("Background darkness", 14, Theme.body, false));
-        SeekBar bgBar = new SeekBar(this);
-        bgBar.setMax(100);
-        bgBar.setProgress(Prefs.hudBg);
-        bgBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
-                if (fromUser) Prefs.setInt(MainActivity.this, "hudBg", p);
-            }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
-        });
-        root.addView(bgBar);
-        root.addView(text("These change the overlay right away, even while playing. "
-                + "FPS here means how many new frames Glimmer drew each second, which follows Roblox's "
-                + "FPS but drops on still screens.", 12, Theme.small, false));
-
-        root.addView(text("Past sessions", 18, Theme.title, true));
-        sessionBox = new LinearLayout(this);
-        sessionBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(sessionBox);
-        root.addView(text("After each game (when you stop the filter) you get FPS and ping graphs. "
-                + "The last " + Sessions.KEEP + " are kept. Sessions under 20 seconds are skipped.",
-                12, Theme.small, false));
+        root.addView(text("Game profile", 18, Theme.title, true));
+        LinearLayout profRow = new LinearLayout(this);
+        profRow.setOrientation(LinearLayout.HORIZONTAL);
+        profileBtn = button("Profile: None");
+        profileBtn.setAllCaps(false);
+        profileBtn.setSingleLine(true);
+        profileBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        profileBtn.setOnClickListener(v -> pickProfile());
+        manageBtn = button("Manage");
+        manageBtn.setAllCaps(false);
+        manageBtn.setOnClickListener(v -> manageProfile());
+        profRow.addView(profileBtn, new LinearLayout.LayoutParams(0, -2, 2f));
+        profRow.addView(manageBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(profRow);
+        root.addView(text("A profile remembers the filter look and the stats overlay switch for one game. "
+                + "Pick one, and any change you make is saved to it. Switch profiles here or with the "
+                + "Profile button in the Glimmer notification.", 12, Theme.small, false));
 
         root.addView(text("Presets", 18, Theme.title, true));
         LinearLayout presets = new LinearLayout(this);
@@ -281,7 +150,50 @@ public class MainActivity extends Activity {
                 12, Theme.small, false));
         buildCustom();
 
-        root.addView(text("Fine tune", 18, Theme.title, true));
+        root.addView(text("Preview (sample scene)", 18, Theme.title, true));
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.HORIZONTAL);
+        TextView l1 = text("Normal", 12, Theme.hint, false);
+        TextView l2 = text("Filtered", 12, Theme.hint, false);
+        l2.setGravity(Gravity.END);
+        labels.addView(l1, new LinearLayout.LayoutParams(0, -2, 1f));
+        labels.addView(l2, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(labels);
+        preview = new PreviewView(this);
+        int pw = getResources().getDisplayMetrics().widthPixels - dp(40);
+        root.addView(preview, new LinearLayout.LayoutParams(pw, (int) (pw / 2f * 9f / 16f)));
+
+        LinearLayout imgRow = new LinearLayout(this);
+        imgRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button pick = button("Use my screenshot");
+        pick.setAllCaps(false);
+        pick.setOnClickListener(v -> startActivityForResult(
+                new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), REQ_IMAGE));
+        Button sample = button("Use sample");
+        sample.setAllCaps(false);
+        sample.setOnClickListener(v -> {
+            PreviewImage.clear(this);
+            preview.setImage(null);
+        });
+        imgRow.addView(pick, new LinearLayout.LayoutParams(0, -2, 1f));
+        imgRow.addView(sample, new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(imgRow);
+
+        // Everything else lives under "Advanced settings" so the first screen stays simple.
+        final LinearLayout adv = new LinearLayout(this);
+        adv.setOrientation(LinearLayout.VERTICAL);
+        adv.setVisibility(Prefs.advOpen ? View.VISIBLE : View.GONE);
+        final Button advBtn = button(Prefs.advOpen ? "Hide advanced settings \u25B4" : "Advanced settings \u25BE");
+        advBtn.setAllCaps(false);
+        advBtn.setOnClickListener(v -> {
+            boolean open = adv.getVisibility() != View.VISIBLE;
+            adv.setVisibility(open ? View.VISIBLE : View.GONE);
+            advBtn.setText(open ? "Hide advanced settings \u25B4" : "Advanced settings \u25BE");
+            Prefs.setBool(this, "advOpen", open);
+        });
+        root.addView(advBtn);
+        root.addView(adv);
+        adv.addView(text("Fine tune", 18, Theme.title, true));
         for (int i = 0; i < Prefs.NAMES.length; i++) {
             final int idx = i;
             LinearLayout head = new LinearLayout(this);
@@ -300,7 +212,7 @@ public class MainActivity extends Activity {
                 preview.requestRender();
             });
             head.addView(reset);
-            root.addView(head);
+            adv.addView(head);
             SeekBar bar = new SeekBar(this);
             bar.setMax(100);
             bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -317,13 +229,13 @@ public class MainActivity extends Activity {
             });
             bars[i] = bar;
             vals[i] = val;
-            root.addView(bar);
+            adv.addView(bar);
         }
-        root.addView(text("Shadows up = brighter dark areas. Highlights down = softer bright areas like the sky. "
+        adv.addView(text("Shadows up = brighter dark areas. Highlights down = softer bright areas like the sky. "
                 + "Tip: if it gets laggy or hot, lower Glow first (it's the most expensive), "
                 + "then Sharpen, or pick a lower Quality.", 12, Theme.small, false));
 
-        root.addView(text("Quality", 18, Theme.title, true));
+        adv.addView(text("Quality", 18, Theme.title, true));
         android.widget.RadioGroup qg = new android.widget.RadioGroup(this);
         qg.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < Prefs.QUALITY_NAMES.length; i++) {
@@ -335,12 +247,157 @@ public class MainActivity extends Activity {
         }
         qg.check(1000 + Prefs.quality);
         qg.setOnCheckedChangeListener((g, id) -> Prefs.setQuality(this, id - 1000));
-        root.addView(qg);
-        root.addView(text("Lower quality draws the filter at a smaller size and stretches it to fit: "
+        adv.addView(qg);
+        adv.addView(text("Lower quality draws the filter at a smaller size and stretches it to fit: "
                 + "less lag and heat, but a bit blurrier. Screenshots and clips get smaller too. "
                 + "Applies the next time you start the filter.", 12, Theme.small, false));
 
+        adv.addView(text("Extras", 18, Theme.title, true));
+        CheckBox hud = new CheckBox(this);
+        hudCheck = hud;
+        hud.setText("Stats overlay in game (ping, FPS, battery, temperature, time)");
+        hud.setTextColor(Theme.body);
+        hud.setChecked(Prefs.hud);
+        hud.setOnCheckedChangeListener((cb, on) -> Prefs.setHud(this, on));
+        adv.addView(hud);
+        CheckBox saver = new CheckBox(this);
+        saver.setText("Auto battery/heat saver (turns off glow/sharpen when hot or low battery)");
+        saver.setTextColor(Theme.body);
+        saver.setChecked(Prefs.saver);
+        saver.setOnCheckedChangeListener((cb, on) -> Prefs.setSaver(this, on));
+        adv.addView(saver);
+        adv.addView(text("Ping is the connection time from your phone to Roblox, not the game "
+                + "server's own number.", 12, Theme.small, false));
+
+        CheckBox smart = new CheckBox(this);
+        smart.setText("Smart saver (experimental): lowers effects when your FPS drops and the phone is warm");
+        smart.setTextColor(Theme.body);
+        smart.setChecked(Prefs.smart);
+        smart.setOnCheckedChangeListener((cb, on) -> Prefs.setSmart(this, on));
+        adv.addView(smart);
+
+        CheckBox shot = new CheckBox(this);
+        shot.setText("Screenshot button in game (saves the filtered picture to Pictures/Glimmer)");
+        shot.setTextColor(Theme.body);
+        shot.setChecked(Prefs.shotBtn);
+        shot.setOnCheckedChangeListener((cb, on) -> Prefs.setShotBtn(this, on));
+        adv.addView(shot);
+
+        CheckBox clip = new CheckBox(this);
+        clip.setText("Clip button: save the last seconds of play with game sound only (no mic)");
+        clip.setTextColor(Theme.body);
+        clip.setChecked(Prefs.clip);
+        clip.setOnCheckedChangeListener((cb, on) -> {
+            Prefs.setClip(this, on);
+            if (on) requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+        });
+        adv.addView(clip);
+
+        final TextView clipLabel = text("Clip length: " + Prefs.clipSecs + " s", 14, Theme.body, false);
+        adv.addView(clipLabel);
+        SeekBar clipBar = new SeekBar(this);
+        clipBar.setMax(22); // 10..120 s in steps of 5
+        clipBar.setProgress((Prefs.clipSecs - 10) / 5);
+        clipBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                int secs = 10 + p * 5;
+                clipLabel.setText("Clip length: " + secs + " s");
+                if (fromUser) Prefs.setClipSecs(MainActivity.this, secs);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        adv.addView(clipBar);
+        CheckBox fl = new CheckBox(this);
+        fl.setText("Also show floating buttons on screen (off = notification and Quick Settings tiles only)");
+        fl.setTextColor(Theme.body);
+        fl.setChecked(Prefs.floatBtns);
+        fl.setOnCheckedChangeListener((cb, on) -> Prefs.setFloatBtns(this, on));
+        adv.addView(fl);
+        adv.addView(text("Use Clip and Screenshot from the Glimmer notification (expand it), or add the "
+                + "\"Glimmer clip\" and \"Glimmer screenshot\" tiles: swipe down twice, tap the pencil, "
+                + "and drag them in. Changes to these options apply the next "
+                + "time you start the filter. Clips are kept in memory and include the filter; "
+                + "the audio is Roblox's sound only.", 12, Theme.small, false));
+
+        adv.addView(text("Clip quality", 14, Theme.body, false));
+        adv.addView(radioRow(Prefs.CLIP_RES_NAMES, Prefs.clipRes, i -> Prefs.setInt(this, "clipRes", i)));
+        adv.addView(radioRow(new String[]{"30 FPS", "60 FPS"}, Prefs.clipFpsIdx,
+                i -> Prefs.setInt(this, "clipFps", i)));
+        adv.addView(text("1080p and 60 FPS look better but use more memory while playing. "
+                + "If Quality (below) is lowered, clips can't be sharper than that. "
+                + "Applies the next time you start the filter.", 12, Theme.small, false));
+        Button myClips = button("My clips");
+        myClips.setAllCaps(false);
+        myClips.setOnClickListener(v -> startActivity(new Intent(this, ClipsActivity.class)));
+        adv.addView(myClips);
+
+        adv.addView(check("Vibrate when a clip or screenshot saves", Prefs.vibrate,
+                on -> Prefs.setBool(this, "vibrate", on)));
+        adv.addView(check("Play a sound when a clip or screenshot saves", Prefs.sound,
+                on -> Prefs.setBool(this, "sound", on)));
+        adv.addView(check("Also save the screenshot without the filter", Prefs.rawShot,
+                on -> Prefs.setBool(this, "rawShot", on)));
+
+        adv.addView(text("Stats overlay", 18, Theme.title, true));
+        adv.addView(check("Minimal: show only the FPS, in big text", Prefs.hudMinimal,
+                on -> Prefs.setBool(this, "hudMinimal", on)));
+        adv.addView(text("Show:", 14, Theme.body, false));
+        for (int i = 0; i < Prefs.HUD_ITEMS.length; i++) {
+            final int idx = i;
+            adv.addView(check(Prefs.HUD_ITEMS[i], Prefs.hudItem[i],
+                    on -> Prefs.setBool(this, "hudItem" + idx, on)));
+        }
+        adv.addView(text("Position", 14, Theme.body, false));
+        LinearLayout posA = radioRow(new String[]{Prefs.HUD_POS_NAMES[0], Prefs.HUD_POS_NAMES[1]},
+                -1, null);
+        LinearLayout posB = radioRow(new String[]{Prefs.HUD_POS_NAMES[2], Prefs.HUD_POS_NAMES[3]},
+                -1, null);
+        linkPositions((android.widget.RadioGroup) posA, (android.widget.RadioGroup) posB);
+        adv.addView(posA);
+        adv.addView(posB);
+        adv.addView(text("Size", 14, Theme.body, false));
+        adv.addView(radioRow(Prefs.HUD_SIZE_NAMES, Prefs.hudSize, i -> Prefs.setInt(this, "hudSize", i)));
+        adv.addView(text("Background darkness", 14, Theme.body, false));
+        SeekBar bgBar = new SeekBar(this);
+        bgBar.setMax(100);
+        bgBar.setProgress(Prefs.hudBg);
+        bgBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (fromUser) Prefs.setInt(MainActivity.this, "hudBg", p);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        adv.addView(bgBar);
+        adv.addView(text("These change the overlay right away, even while playing. "
+                + "FPS here means how many new frames Glimmer drew each second, which follows Roblox's "
+                + "FPS but drops on still screens.", 12, Theme.small, false));
+
+        adv.addView(text("Past sessions", 18, Theme.title, true));
+        sessionBox = new LinearLayout(this);
+        sessionBox.setOrientation(LinearLayout.VERTICAL);
+        adv.addView(sessionBox);
+        adv.addView(text("After each game (when you stop the filter) you get FPS and ping graphs. "
+                + "The last " + Sessions.KEEP + " are kept. Sessions under 20 seconds are skipped.",
+                12, Theme.small, false));
+
+        adv.addView(text("Appearance", 18, Theme.title, true));
+        adv.addView(radioRow(Theme.NAMES, Prefs.themeMode(this), i -> {
+            if (i == Prefs.themeMode(this)) return;
+            Prefs.setThemeMode(this, i);
+            recreate();
+        }));
+        adv.addView(text("Auto follows your phone's light/dark setting.", 12, Theme.small, false));
+
         root.addView(text("Help", 18, Theme.title, true));
+        Button upd = button("Check for updates");
+        upd.setAllCaps(false);
+        upd.setOnClickListener(v -> checkForUpdates(false));
+        root.addView(upd);
+        root.addView(check("Check for updates when I open Glimmer (about once a day; only asks GitHub "
+                + "for the newest version number)", Prefs.autoUpdate,
+                on -> Prefs.setBool(this, "autoUpdate", on)));
         Button guide = button("Setup guide");
         guide.setAllCaps(false);
         guide.setOnClickListener(v -> showGuide(0));
@@ -388,6 +445,112 @@ public class MainActivity extends Activity {
         syncBars();
         if (!Prefs.guideDone(this)) showGuide(b != null ? b.getInt("guidePage", 0) : 0);
         else if (b == null && DebugLog.takeCrashFlag(this)) offerCrashReport();
+        if (b == null && Prefs.autoUpdate
+                && System.currentTimeMillis() - Prefs.lastUpdateCheck(this) > 24L * 3600 * 1000) {
+            checkForUpdates(true);
+        }
+    }
+
+    /** @param quiet true for the automatic check: say nothing unless there is an update. */
+    private void checkForUpdates(boolean quiet) {
+        if (!quiet) Toast.makeText(this, "Checking for updates...", Toast.LENGTH_SHORT).show();
+        UpdateCheck.run(this, info -> {
+            if (isDestroyed()) return;
+            if (info.ok) Prefs.setLastUpdateCheck(this, System.currentTimeMillis());
+            if (info.ok && info.newer) {
+                updatePage = info.page;
+                updateBanner.setText("Update available: Glimmer " + info.tag + " (you have " + info.current
+                        + "). Tap to open the download page.");
+                updateBanner.setVisibility(View.VISIBLE);
+                if (!quiet) Toast.makeText(this, "A newer version is available.", Toast.LENGTH_LONG).show();
+            } else if (!quiet) {
+                updateBanner.setVisibility(View.GONE);
+                Toast.makeText(this, info.ok ? "You have the latest version (" + info.current + ")."
+                        : "Couldn't check. Is your internet on?", Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void openUpdatePage() {
+        String url = updatePage != null ? updatePage
+                : "https://github.com/Eathenisfat/Glimmer-Roblox-filter-ggs-/releases";
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "No browser found. Go to: " + url, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ---- Game profiles ----
+
+    private void refreshProfile() {
+        if (profileBtn == null) return;
+        String name = Prefs.activeProfileName(this);
+        profileBtn.setText("Profile: " + (name == null ? "None" : name));
+        manageBtn.setEnabled(name != null);
+    }
+
+    /** Sliders, profile button and the stats checkbox all follow the stored settings. */
+    private void syncAll() {
+        syncBars();
+        refreshProfile();
+        if (hudCheck != null && hudCheck.isChecked() != Prefs.hud) hudCheck.setChecked(Prefs.hud);
+    }
+
+    private void pickProfile() {
+        java.util.List<Profiles.Profile> list = Prefs.loadProfiles(this);
+        int active = Prefs.activeProfile;
+        String[] items = new String[list.size() + 2];
+        items[0] = (active < 0 ? "\u2713 " : "") + "None (don't remember changes)";
+        for (int i = 0; i < list.size(); i++) items[i + 1] = (i == active ? "\u2713 " : "") + list.get(i).name;
+        items[items.length - 1] = "+ New profile from current settings";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Game profile")
+                .setItems(items, (d, which) -> {
+                    if (which == items.length - 1) {
+                        if (list.size() >= Profiles.MAX) {
+                            Toast.makeText(this, "You can have up to " + Profiles.MAX + " profiles.",
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        askName("New profile", "", name -> {
+                            Prefs.addProfile(this, name);
+                            syncAll();
+                        });
+                        return;
+                    }
+                    Prefs.selectProfile(this, which - 1);
+                    syncAll();
+                    preview.requestRender();
+                })
+                .show();
+    }
+
+    private void manageProfile() {
+        final int idx = Prefs.activeProfile;
+        java.util.List<Profiles.Profile> list = Prefs.loadProfiles(this);
+        if (idx < 0 || idx >= list.size()) return;
+        final String name = list.get(idx).name;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(new String[]{"Rename", "Delete"}, (d, which) -> {
+                    if (which == 0) {
+                        askName("Rename profile", name, newName -> {
+                            Prefs.renameProfile(this, idx, newName);
+                            refreshProfile();
+                        });
+                    } else {
+                        new android.app.AlertDialog.Builder(this)
+                                .setMessage("Delete the profile \"" + name + "\"? Your current sliders stay as they are.")
+                                .setPositiveButton("Delete", (d2, w2) -> {
+                                    Prefs.deleteProfile(this, idx);
+                                    refreshProfile();
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    }
+                })
+                .show();
     }
 
     private void offerCrashReport() {
@@ -417,8 +580,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Preset or brightness may have been changed from the notification.
-        syncBars();
+        // The preset, sliders or profile may have been changed from the notification.
+        syncAll();
         preview.requestRender();
         refresh();
         buildSessions();
@@ -475,7 +638,10 @@ public class MainActivity extends Activity {
         status.setText("Accessibility service: " + (a11yOn ? "on" : "off")
                 + "\nFilter: " + (running ? "running" : "stopped")
                 + (running && Prefs.saver && !Saver.reason.isEmpty() ? "\nSaver: " + Saver.reason : ""));
-        startStop.setText(running ? "Stop filter" : "2. Start filter");
+        startStop.setText(running ? "Stop filter" : a11yOn ? "Start filter" : "2. Start filter");
+        // Step 1 is done once the accessibility service is on, so get it out of the way.
+        a11yBtn.setVisibility(a11yOn ? View.GONE : View.VISIBLE);
+        a11yHint.setVisibility(a11yOn ? View.GONE : View.VISIBLE);
     }
 
     private CheckBox check(String label, boolean on, java.util.function.Consumer<Boolean> changed) {
@@ -566,6 +732,18 @@ public class MainActivity extends Activity {
         box.addView(text(s.avgPing < 0 ? "Ping: no data"
                 : "Ping: average " + s.avgPing + " ms, worst " + s.maxPing + " ms", 13, Theme.ping, false));
         box.addView(new GraphView(this, s.ping, Theme.ping, "ping"), new LinearLayout.LayoutParams(-1, dp(120)));
+        float tFirst = -1, tMax = 0;
+        for (float t : s.temp) {
+            if (t <= 0) continue;
+            if (tFirst < 0) tFirst = t;
+            tMax = Math.max(tMax, t);
+        }
+        if (tFirst > 0) {
+            box.addView(text(String.format(java.util.Locale.US, "Temperature: started at %.1f \u00B0C, peaked at %.1f \u00B0C",
+                    tFirst, tMax), 13, Theme.heat, false));
+            box.addView(new GraphView(this, s.temp, Theme.heat, "temperature", true),
+                    new LinearLayout.LayoutParams(-1, dp(120)));
+        }
         box.addView(text("Left = start of the session, right = end. Gaps in ping mean it couldn't reach Roblox "
                 + "or the notification bar was open.", 11, Theme.small, false));
         ScrollView sv = new ScrollView(this);
@@ -798,9 +976,9 @@ public class MainActivity extends Activity {
             {"Step 3: Play",
              "Switch to Roblox. The filter turns on by itself when Roblox is in front, and hides "
              + "when you leave or pull down the notification bar.\n\n"
-             + "Pick a preset or move the sliders here; the preview at the top shows the change."},
+             + "Pick a preset on the first screen. For finer control, open \"Advanced settings\". The preview shows the change."},
             {"Clips and screenshots",
-             "Turn on clips under Extras. Then use the Glimmer notification (expand it) or add the "
+             "Turn on clips under Advanced settings > Extras. Then use the Glimmer notification (expand it) or add the "
              + "\"Glimmer clip\" and \"Glimmer screenshot\" Quick Settings tiles.\n\n"
              + "Screenshots go to Pictures/Glimmer and clips to Movies/Glimmer."},
             {"If something goes wrong",

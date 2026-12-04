@@ -31,23 +31,28 @@ final class Sessions {
         int maxPing = -1;
         float[] fps = new float[0];
         float[] ping = new float[0]; // -1 = unknown
+        float[] temp = new float[0]; // battery temperature in deg C, empty for older sessions
     }
 
     private static final ArrayList<Integer> fpsNow = new ArrayList<>();
     private static final ArrayList<Integer> pingNow = new ArrayList<>();
+    /** Battery temperature in tenths of a degree, so it can share the integer averaging. */
+    private static final ArrayList<Integer> tempNow = new ArrayList<>();
     private static long startMs;
 
     static synchronized void begin() {
         fpsNow.clear();
         pingNow.clear();
+        tempNow.clear();
         startMs = System.currentTimeMillis();
     }
 
     /** Once a second while Roblox is in front. */
-    static synchronized void sample(int fps, int ping) {
+    static synchronized void sample(int fps, int ping, float tempC) {
         if (startMs == 0 || fpsNow.size() >= MAX_SAMPLES) return;
         fpsNow.add(fps);
         pingNow.add(ping);
+        tempNow.add(tempC > 0 ? Math.round(tempC * 10) : -1);
     }
 
     /** The filter stopped: save the session if it was at least 20 seconds of play. */
@@ -71,6 +76,8 @@ final class Sessions {
             if (pc > 0) { s.avgPing = (int) (psum / pc); s.maxPing = pmax; }
             s.fps = shrink(fpsNow);
             s.ping = shrink(pingNow);
+            s.temp = shrink(tempNow);
+            for (int i = 0; i < s.temp.length; i++) if (s.temp[i] > 0) s.temp[i] /= 10f;
             startMs = 0;
         }
         final Session done = s;
@@ -122,6 +129,8 @@ final class Sessions {
                 s.maxPing = o.getInt("maxPing");
                 s.fps = floats(o.getJSONArray("fps"));
                 s.ping = floats(o.getJSONArray("ping"));
+                org.json.JSONArray t = o.optJSONArray("temp"); // missing in sessions from older versions
+                if (t != null) s.temp = floats(t);
                 out.add(s);
             }
         } catch (Exception e) {
@@ -137,10 +146,11 @@ final class Sessions {
                 JSONObject o = new JSONObject();
                 o.put("start", s.startMs).put("secs", s.secs).put("avgFps", s.avgFps)
                         .put("lowFps", s.lowFps).put("avgPing", s.avgPing).put("maxPing", s.maxPing);
-                JSONArray f = new JSONArray(), p = new JSONArray();
+                JSONArray f = new JSONArray(), p = new JSONArray(), t = new JSONArray();
                 for (float v : s.fps) f.put(Math.round(v * 10) / 10.0);
                 for (float v : s.ping) p.put(Math.round(v * 10) / 10.0);
-                o.put("fps", f).put("ping", p);
+                for (float v : s.temp) t.put(Math.round(v * 10) / 10.0);
+                o.put("fps", f).put("ping", p).put("temp", t);
                 a.put(o);
             }
             Files.write(file(c).toPath(), a.toString().getBytes(StandardCharsets.UTF_8));

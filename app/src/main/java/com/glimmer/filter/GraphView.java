@@ -17,6 +17,14 @@ final class GraphView extends View {
     private final float d;
 
     /** @param data values over time; -1 means "unknown" and leaves a gap. */
+    /** True: the scale hugs the data (good for temperature) instead of starting at zero. */
+    private boolean zoom;
+
+    GraphView(Context c, float[] data, int color, String unit, boolean zoom) {
+        this(c, data, color, unit);
+        this.zoom = zoom;
+    }
+
     GraphView(Context c, float[] data, int color, String unit) {
         super(c);
         this.data = data;
@@ -36,17 +44,28 @@ final class GraphView extends View {
     @Override
     protected void onDraw(Canvas c) {
         float left = 40 * d, top = 8 * d, right = getWidth() - 8 * d, bottom = getHeight() - 8 * d;
-        float max = 0;
-        for (float v : data) max = Math.max(max, v);
+        float max = 0, min = Float.MAX_VALUE;
+        for (float v : data) {
+            if (v < 0) continue; // -1 = unknown
+            max = Math.max(max, v);
+            min = Math.min(min, v);
+        }
         if (max <= 0) {
             c.drawText("No " + unit + " data", left, (top + bottom) / 2, label);
             return;
         }
-        max = niceMax(max);
+        float lo = 0, hi;
+        if (zoom) {
+            lo = (float) Math.floor(min / 5) * 5;
+            hi = (float) Math.ceil(max / 5) * 5;
+            if (hi - lo < 5) hi = lo + 5;
+        } else {
+            hi = niceMax(max);
+        }
         for (int i = 0; i <= 2; i++) {
             float y = bottom - (bottom - top) * i / 2f;
             c.drawLine(left, y, right, y, grid);
-            c.drawText(String.valueOf(Math.round(max * i / 2f)), 2 * d, y + 4 * d, label);
+            c.drawText(String.valueOf(Math.round(lo + (hi - lo) * i / 2f)), 2 * d, y + 4 * d, label);
         }
         Path p = new Path();
         boolean pen = false;
@@ -54,7 +73,7 @@ final class GraphView extends View {
         for (int i = 0; i < n; i++) {
             if (data[i] < 0) { pen = false; continue; }
             float x = n == 1 ? left : left + (right - left) * i / (n - 1f);
-            float y = bottom - (bottom - top) * Math.min(1f, data[i] / max);
+            float y = bottom - (bottom - top) * Math.max(0f, Math.min(1f, (data[i] - lo) / (hi - lo)));
             if (pen) p.lineTo(x, y); else { p.moveTo(x, y); pen = true; }
         }
         c.drawPath(p, line);
