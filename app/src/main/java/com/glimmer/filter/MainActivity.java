@@ -389,9 +389,10 @@ public class MainActivity extends Activity {
                 + "computer (no key, but you need its address). A ChatGPT or Claude chat subscription is not "
                 + "an API key: get a key from the service's developer site.", 13, Theme.warn, true);
         adv.addView(aiNeed);
-        adv.addView(text("When you tap \"AI look\" in the Glimmer notification, the AI sees one picture of "
+        adv.addView(text("Tap \"AI look\" in the Glimmer notification and the AI sees one picture of "
                 + "your game and sets Glimmer's filter sliders to match a mood you choose (shiny ground, "
-                + "darker horror, ...). It only sets Glimmer's sliders. It never controls the game, and the "
+                + "darker horror, ...). Turn on \"AI live\" there and it keeps updating the look as the scene "
+                + "changes. It only sets Glimmer's sliders. It never controls the game, and the "
                 + "filter still can't add real reflections or shadows.", 12, Theme.small, false));
         aiStatus = text("", 13, Theme.body, false);
         adv.addView(aiStatus);
@@ -522,7 +523,8 @@ public class MainActivity extends Activity {
                     ? "custom: " + (Prefs.aiCustom.isEmpty() ? "(empty)" : Prefs.aiCustom)
                     : AiLook.STYLE_NAMES[Prefs.aiStyle];
             aiStatus.setText("Service: " + AiApi.NAMES[p] + (AiApi.needsKey(p) ? ", key saved" : "")
-                    + ". Model: " + Prefs.aiModel() + ". Style: " + style + "."
+                    + ". Model: " + Prefs.aiModel() + ". Style: " + style + ". Live updates: "
+                    + AiLook.LIVE_NAMES[Prefs.aiLiveIdx] + "."
                     + (Prefs.aiConsent ? "" : " (Not turned on yet: open Set up and tap Save.)"));
         }
     }
@@ -592,6 +594,17 @@ public class MainActivity extends Activity {
         custom.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(300)});
         box.addView(custom);
 
+        box.addView(text("Live mode: send a new picture", 13, Theme.body, true));
+        final android.widget.Spinner live = new android.widget.Spinner(this);
+        live.setAdapter(new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, AiLook.LIVE_NAMES));
+        live.setSelection(Prefs.aiLiveIdx);
+        box.addView(live);
+        box.addView(text("Turn live mode on with the \"AI live\" button in the Glimmer notification. The AI "
+                + "then keeps watching and adjusts the look as the scene changes. Every update is one request, "
+                + "so this can use up your quota or cost money. It stops itself after 3 errors in a row, and "
+                + "it is always off when the filter starts.", 11, Theme.small, false));
+
         // Shows the right fields for the chosen service.
         final Runnable showFor = () -> {
             int p = current[0];
@@ -636,6 +649,7 @@ public class MainActivity extends Activity {
                     final String u = url.getText().toString();
                     final int st = style.getSelectedItemPosition();
                     final String cu = custom.getText().toString();
+                    final int lv = live.getSelectedItemPosition();
                     boolean ok = AiApi.needsKey(p)
                             ? (newKeys[p] != null || !Prefs.aiKeys[p].isEmpty())
                             : AiApi.ollamaBase(u) != null;
@@ -646,7 +660,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     Runnable save = () -> {
-                        Prefs.setAi(this, p, newKeys, models, u, st, cu);
+                        Prefs.setAi(this, p, newKeys, models, u, st, cu, lv);
                         refreshAi();
                     };
                     if (!Prefs.aiConsent || p != Prefs.aiProvider) {

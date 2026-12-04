@@ -18,7 +18,8 @@
         android:id="@+id/notif_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:singleLine="true"
+        android:maxLines="2"
+        android:ellipsize="end"
         android:textAppearance="@android:style/TextAppearance.Material.Notification.Line2"
         android:text="" />
 
@@ -29,66 +30,70 @@
 
         <Button
             android:id="@+id/notif_prev"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="&#9664; Preset" />
 
         <Button
             android:id="@+id/notif_next"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Preset &#9654;" />
 
         <Button
             android:id="@+id/notif_dim"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Bright &#8722;" />
 
         <Button
             android:id="@+id/notif_bright"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Bright +" />
     </LinearLayout>
 
@@ -99,66 +104,70 @@
 
         <Button
             android:id="@+id/notif_contrast_dn"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Contrast &#8722;" />
 
         <Button
             android:id="@+id/notif_contrast_up"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Contrast +" />
 
         <Button
             android:id="@+id/notif_warm_dn"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Warmth &#8722;" />
 
         <Button
             android:id="@+id/notif_warm_up"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Warmth +" />
     </LinearLayout>
 
@@ -169,67 +178,94 @@
 
         <Button
             android:id="@+id/notif_saver"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Saver" />
 
         <Button
             android:id="@+id/notif_hud"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Stats" />
 
         <Button
             android:id="@+id/notif_profile"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="Profile &#9654;" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
 
         <Button
             android:id="@+id/notif_ai"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
             android:layout_weight="1"
+            android:background="@drawable/notif_btn"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingLeft="2dp"
             android:paddingRight="2dp"
             android:singleLine="true"
             android:textAllCaps="false"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
-            android:textColor="?android:attr/textColorPrimary"
             android:text="AI look" />
+
+        <Button
+            android:id="@+id/notif_ai_live"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="AI live: off" />
     </LinearLayout>
 
 </LinearLayout>

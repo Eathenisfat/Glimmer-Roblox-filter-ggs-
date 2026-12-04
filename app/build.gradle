@@ -10,8 +10,8 @@ android {
         applicationId 'com.glimmer.filter'
         minSdk 34
         targetSdk 34
-        versionCode 4
-        versionName '0.3.1'
+        versionCode 5
+        versionName '0.3.2'
     }
     // One fixed debug key, so every new APK installs over the old one (no uninstall needed).
     signingConfigs {
