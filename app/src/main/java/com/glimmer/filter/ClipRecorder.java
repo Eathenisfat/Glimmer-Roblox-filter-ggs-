@@ -52,6 +52,12 @@ final class ClipRecorder {
     private final ArrayList<Sample> audio = new ArrayList<>();
     private volatile MediaFormat videoFormat, audioFormat;
     private volatile long windowUs;
+    /** Bytes of video kept in memory right now, and the most we allow (so big clips can't crash the app). */
+    private long videoBytes;
+    private final long maxVideoBytes = Runtime.getRuntime().maxMemory() * 2 / 5;
+    private boolean warnedMemory;
+    /** Last time (same clock as timestamps) Roblox's sound was not completely silent. */
+    private volatile long lastSoundUs = -1;
     private volatile boolean running = true;
 
     private MediaCodec venc;
@@ -141,6 +147,7 @@ final class ClipRecorder {
                     avgErr = 0;
                 }
                 if (pts <= lastPts) pts = lastPts + 1;
+                if (!silent(buf, n)) lastSoundUs = pts;
                 frames += n / 4; // count the chunk even if it's dropped, so later sound stays in place
                 int in = aenc.dequeueInputBuffer(10_000);
                 if (in >= 0) {
@@ -152,13 +159,18 @@ final class ClipRecorder {
                 }
                 drainAudio(bi);
             }
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
             if (running) DebugLog.log("Clip audio stopped: " + e);
             hasAudio = false;
         } finally {
             // This thread owns the recorder and encoder, so it is the one that frees them.
             releaseAudio();
         }
+    }
+
+    private static boolean silent(byte[] b, int n) {
+        for (int i = 0; i < n; i++) if (b[i] != 0) return false;
+        return true;
     }
 
     private synchronized void releaseAudio() {
@@ -224,7 +236,7 @@ final class ClipRecorder {
             venc = c;
             encW = w;
             encH = h;
-            synchronized (lock) { video.clear(); }
+            synchronized (lock) { video.clear(); videoBytes = 0; }
             vThread = new Thread(() -> videoLoop(c), "glimmer-video");
             vThread.start();
             videoSurface = vInput;
@@ -253,6 +265,11 @@ final class ClipRecorder {
                     c.releaseOutputBuffer(o, false);
                 }
             }
+        } catch (OutOfMemoryError e) {
+            // Out of memory: drop the saved footage instead of crashing the whole app.
+            synchronized (lock) { video.clear(); videoBytes = 0; }
+            DebugLog.log("Clip buffer ran out of memory and was cleared");
+            fail();
         } catch (Exception ignored) {
             // encoder was stopped
         }
@@ -261,9 +278,18 @@ final class ClipRecorder {
     private void addVideo(Sample s) {
         synchronized (lock) {
             video.add(s);
+            videoBytes += s.data.length;
             long cutoff = s.ptsUs - windowUs;
-            while (!video.isEmpty() && video.get(0).ptsUs < cutoff) video.remove(0);
-            while (!video.isEmpty() && (video.get(0).flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) video.remove(0);
+            while (!video.isEmpty() && (video.get(0).ptsUs < cutoff || videoBytes > maxVideoBytes)) {
+                if (video.get(0).ptsUs >= cutoff && !warnedMemory) {
+                    warnedMemory = true;
+                    DebugLog.log("Clip memory limit reached; clips will be shorter than the slider says");
+                }
+                videoBytes -= video.remove(0).data.length;
+            }
+            while (!video.isEmpty() && (video.get(0).flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
+                videoBytes -= video.remove(0).data.length;
+            }
         }
     }
 
@@ -283,12 +309,13 @@ final class ClipRecorder {
     }
 
     void fail() {
+        if (videoSurface != null) DebugLog.log("Clip video stopped (drawing into the encoder failed)");
         videoSurface = null;
     }
 
     /** Roblox left the screen: drop the old footage so a clip never contains a gap. */
     void reset() {
-        synchronized (lock) { video.clear(); audio.clear(); }
+        synchronized (lock) { video.clear(); audio.clear(); videoBytes = 0; }
     }
 
     void requestKeyFrame() {
@@ -399,6 +426,12 @@ final class ClipRecorder {
             throw e;
         }
         long secs = (last - startPts) / 1_000_000L;
-        return "Saved the last " + secs + "s to Movies/Glimmer" + (withAudio ? "" : " (no sound)");
+        String note = "";
+        if (!withAudio) note = " (no sound)";
+        else if (lastSoundUs < startPts) {
+            note = " (sound was silent)";
+            DebugLog.log("Clip sound was completely silent: Roblox may block recording its sound");
+        }
+        return "Saved the last " + secs + "s to Movies/Glimmer" + note;
     }
 }

@@ -232,6 +232,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             params.alpha = 0f; // hidden until Roblox is in front
             wm.addView(glView, params);
             playedMs = 0;
+            GlRenderer.shotRequested = false; // forget any request left from a previous session
             Sessions.begin();
             addHud();
             addControls();

@@ -430,7 +430,7 @@ public class MainActivity extends Activity {
             }, "glimmer-preview").start();
             return;
         }
-        if (req == REQ_CAPTURE && result == RESULT_OK && data != null) {
+        if (req == REQ_CAPTURE && result == RESULT_OK && data != null && !FilterService.isRunning()) {
             Intent i = new Intent(this, FilterService.class)
                     .setAction(FilterService.ACTION_START)
                     .putExtra(FilterService.EXTRA_RESULT_CODE, result)

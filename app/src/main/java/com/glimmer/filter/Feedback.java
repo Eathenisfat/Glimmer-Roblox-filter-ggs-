@@ -10,6 +10,18 @@ import android.os.VibratorManager;
 final class Feedback {
     private static MediaActionSound sounds;
 
+    /** Load the sounds ahead of time; the first play after loading can otherwise be silent. */
+    static synchronized void preload() {
+        try {
+            if (sounds == null) {
+                sounds = new MediaActionSound();
+                sounds.load(MediaActionSound.SHUTTER_CLICK);
+                sounds.load(MediaActionSound.STOP_VIDEO_RECORDING);
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     static void saved(Context c, boolean clip) {
         if (Prefs.vibrate) {
             try {
@@ -25,13 +37,9 @@ final class Feedback {
         }
         if (Prefs.sound) {
             try {
+                preload();
                 synchronized (Feedback.class) {
-                    if (sounds == null) {
-                        sounds = new MediaActionSound();
-                        sounds.load(MediaActionSound.SHUTTER_CLICK);
-                        sounds.load(MediaActionSound.STOP_VIDEO_RECORDING);
-                    }
-                    sounds.play(clip ? MediaActionSound.STOP_VIDEO_RECORDING : MediaActionSound.SHUTTER_CLICK);
+                    if (sounds != null) sounds.play(clip ? MediaActionSound.STOP_VIDEO_RECORDING : MediaActionSound.SHUTTER_CLICK);
                 }
             } catch (RuntimeException ignored) {
             }

@@ -74,7 +74,7 @@ public class FilterService extends Service {
                         new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(true);
-        {
+        if (Prefs.clip) {
             nb.addAction(new Notification.Action.Builder(null, "Clip",
                     PendingIntent.getService(this, 1,
                             new Intent(this, FilterService.class).setAction(ACTION_CLIP),
@@ -148,6 +148,7 @@ public class FilterService extends Service {
             ClipRecorder.current = cr;
         }
         GlRenderer.shotSink = this::saveScreenshots;
+        if (Prefs.sound) Feedback.preload();
         Saver.start(this);
         a11y.startOverlay();
         return START_NOT_STICKY;
@@ -196,7 +197,11 @@ public class FilterService extends Service {
         if (a11y != null) a11y.stopOverlay();
         Saver.stop(this);
         ClipRecorder cr = ClipRecorder.current;
-        if (cr != null) cr.stop();
+        if (cr != null) {
+            ClipRecorder.current = null;
+            // Stopping the recorder can take a second; don't freeze the app while it does.
+            new Thread(cr::stop, "glimmer-clip-stop").start();
+        }
         GlRenderer.shotSink = null;
         instance = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
