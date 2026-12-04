@@ -30,8 +30,13 @@ final class Prefs {
     static volatile boolean rawShot = false;
 
     // Stats overlay layout
-    static final String[] HUD_ITEMS = {"Ping", "FPS", "Battery", "Temperature", "Time played"};
-    static final boolean[] hudItem = {true, true, true, true, true};
+    static final String[] HUD_ITEMS = {"Ping", "FPS", "Battery", "Temperature", "Time played",
+            "Battery drain per hour"};
+    /** Drain per hour is new, so it starts off; the rest start on. */
+    static final boolean[] HUD_DEFAULT = {true, true, true, true, true, false};
+    static final boolean[] hudItem = HUD_DEFAULT.clone();
+    /** Show only the FPS, in big text. */
+    static volatile boolean hudMinimal = false;
     static final String[] HUD_POS_NAMES = {"Top left", "Top right", "Bottom left", "Bottom right"};
     static volatile int hudPos = 1;
     static final String[] HUD_SIZE_NAMES = {"Small", "Medium", "Large"};
@@ -46,6 +51,12 @@ final class Prefs {
     static volatile boolean shotBtn = false;
     static volatile boolean smart = false;
     static volatile boolean floatBtns = false;
+    /** Look for a newer Glimmer on GitHub when the app opens (at most once a day). */
+    static volatile boolean autoUpdate = true;
+    /** The "Advanced settings" section is open. */
+    static volatile boolean advOpen = false;
+    /** Index of the active game profile, or -1 for none. */
+    static volatile int activeProfile = -1;
     static final int[] progress = PRESETS[0].clone();
     /** Mapped shader values, read by the GL thread. */
     static volatile float[] values = map(progress);
@@ -72,7 +83,11 @@ final class Prefs {
         vibrate = s.getBoolean("vibrate", true);
         sound = s.getBoolean("sound", false);
         rawShot = s.getBoolean("rawShot", false);
-        for (int i = 0; i < hudItem.length; i++) hudItem[i] = s.getBoolean("hudItem" + i, true);
+        for (int i = 0; i < hudItem.length; i++) hudItem[i] = s.getBoolean("hudItem" + i, HUD_DEFAULT[i]);
+        hudMinimal = s.getBoolean("hudMinimal", false);
+        autoUpdate = s.getBoolean("autoUpdate", true);
+        advOpen = s.getBoolean("advOpen", false);
+        activeProfile = s.getInt("activeProfile", -1);
         hudPos = Math.max(0, Math.min(3, s.getInt("hudPos", 1)));
         hudSize = Math.max(0, Math.min(2, s.getInt("hudSize", 1)));
         hudBg = Math.max(0, Math.min(100, s.getInt("hudBg", 60)));
@@ -128,6 +143,9 @@ final class Prefs {
             case "vibrate": vibrate = v; break;
             case "sound": sound = v; break;
             case "rawShot": rawShot = v; break;
+            case "hudMinimal": hudMinimal = v; break;
+            case "autoUpdate": autoUpdate = v; break;
+            case "advOpen": advOpen = v; break;
             default:
                 if (!key.startsWith("hudItem")) return;
                 hudItem[Integer.parseInt(key.substring(7))] = v;
@@ -160,12 +178,14 @@ final class Prefs {
     static void setHud(Context c, boolean v) {
         hud = v;
         sp(c).edit().putBoolean("hud", v).apply();
+        saveToActiveProfile(c);
     }
 
     static void set(Context c, int index, int p) {
         progress[index] = p;
         sp(c).edit().putInt("p" + index, p).apply();
         values = map(progress);
+        saveToActiveProfile(c);
     }
 
     static void applyPreset(Context c, int preset) {
@@ -242,7 +262,86 @@ final class Prefs {
         }
         e.apply();
         values = map(progress);
+        saveToActiveProfile(c);
     }
+
+    // ---- Game profiles ----
+
+    static java.util.List<Profiles.Profile> loadProfiles(Context c) {
+        return Profiles.parse(sp(c).getString("profiles", ""));
+    }
+
+    private static void saveProfiles(Context c, java.util.List<Profiles.Profile> list) {
+        sp(c).edit().putString("profiles", Profiles.serialize(list)).apply();
+    }
+
+    private static void setActiveProfile(Context c, int idx) {
+        activeProfile = idx;
+        sp(c).edit().putInt("activeProfile", idx).apply();
+    }
+
+    /** The active profile remembers every change to the sliders and the stats overlay switch. */
+    private static synchronized void saveToActiveProfile(Context c) {
+        int a = activeProfile;
+        if (a < 0) return;
+        java.util.List<Profiles.Profile> list = loadProfiles(c);
+        if (a >= list.size()) { setActiveProfile(c, -1); return; }
+        Profiles.Profile p = list.get(a);
+        System.arraycopy(progress, 0, p.v, 0, p.v.length);
+        p.hud = hud;
+        saveProfiles(c, list);
+    }
+
+    /** Switch to a profile (or -1 for none): its sliders and stats overlay choice take over. */
+    static synchronized void selectProfile(Context c, int idx) {
+        java.util.List<Profiles.Profile> list = loadProfiles(c);
+        if (idx < 0 || idx >= list.size()) { setActiveProfile(c, -1); return; }
+        activeProfile = -1; // so applying the values doesn't write them back
+        Profiles.Profile p = list.get(idx);
+        applyValues(c, p.v);
+        hud = p.hud;
+        sp(c).edit().putBoolean("hud", hud).apply();
+        setActiveProfile(c, idx);
+    }
+
+    /** Makes a profile from the current settings and switches to it. False if there are too many. */
+    static synchronized boolean addProfile(Context c, String name) {
+        java.util.List<Profiles.Profile> list = loadProfiles(c);
+        if (list.size() >= Profiles.MAX) return false;
+        list.add(new Profiles.Profile(Profiles.cleanName(name), progress.clone(), hud));
+        saveProfiles(c, list);
+        setActiveProfile(c, list.size() - 1);
+        return true;
+    }
+
+    static synchronized void renameProfile(Context c, int idx, String name) {
+        java.util.List<Profiles.Profile> list = loadProfiles(c);
+        if (idx < 0 || idx >= list.size()) return;
+        list.get(idx).name = Profiles.cleanName(name);
+        saveProfiles(c, list);
+    }
+
+    static synchronized void deleteProfile(Context c, int idx) {
+        java.util.List<Profiles.Profile> list = loadProfiles(c);
+        if (idx < 0 || idx >= list.size()) return;
+        list.remove(idx);
+        saveProfiles(c, list);
+        setActiveProfile(c, Profiles.activeAfterDelete(activeProfile, idx));
+    }
+
+    /** Name of the active profile, or null if none is active. */
+    static String activeProfileName(Context c) {
+        int a = activeProfile;
+        if (a < 0) return null;
+        java.util.List<Profiles.Profile> list = loadProfiles(c);
+        return a < list.size() ? list.get(a).name : null;
+    }
+
+    // ---- Update check ----
+
+    static long lastUpdateCheck(Context c) { return sp(c).getLong("lastUpdateCheck", 0L); }
+
+    static void setLastUpdateCheck(Context c, long ms) { sp(c).edit().putLong("lastUpdateCheck", ms).apply(); }
 
     private static float[] map(int[] p) {
         float[] v = new float[COUNT];

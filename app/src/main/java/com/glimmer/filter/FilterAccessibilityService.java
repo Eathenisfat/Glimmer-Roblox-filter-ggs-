@@ -357,19 +357,22 @@ public class FilterAccessibilityService extends AccessibilityService {
     private int hudLook = -1;
 
     private boolean applyHudLook() {
-        int look = Prefs.hudPos * 10000 + Prefs.hudSize * 1000 + Prefs.hudBg;
+        int look = (Prefs.hudMinimal ? 100000 : 0) + Prefs.hudPos * 10000 + Prefs.hudSize * 1000 + Prefs.hudBg;
         if (look == hudLook) return false;
         hudLook = look;
         int pos = Prefs.hudPos;
         hudParams.gravity = (pos < 2 ? Gravity.TOP : Gravity.BOTTOM)
                 | (pos % 2 == 0 ? Gravity.START : Gravity.END);
-        hudView.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.HUD_SIZE_SP[Prefs.hudSize]);
+        // Minimal mode shows only the FPS, so it can be much bigger.
+        hudView.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                Prefs.HUD_SIZE_SP[Prefs.hudSize] * (Prefs.hudMinimal ? 1.8f : 1f));
         int a = Math.round(Prefs.hudBg / 100f * 255);
         hudView.setBackgroundColor(a << 24);
         return true;
     }
 
     private static boolean anyHudItem() {
+        if (Prefs.hudMinimal) return true;
         for (boolean b : Prefs.hudItem) if (b) return true;
         return false;
     }
@@ -396,7 +399,7 @@ public class FilterAccessibilityService extends AccessibilityService {
         if (dt > 0) hudFps = Math.round((fr - hudLastFrames) * 1000f / dt);
         hudLastFrames = fr;
         Saver.onFps(robloxInFront, hudFps);
-        if (robloxInFront && !shadeOpen) Sessions.sample(hudFps, Pinger.lastMs);
+        if (robloxInFront && !shadeOpen) Sessions.sample(hudFps, Pinger.lastMs, Saver.batteryTempC);
 
         boolean show = robloxInFront && !shadeOpen && Prefs.hud && anyHudItem();
         if (hudParams != null && (hudParams.alpha > 0f) != show) updateHudVisibility();
@@ -405,6 +408,10 @@ public class FilterAccessibilityService extends AccessibilityService {
             try { wm.updateViewLayout(hudView, hudParams); } catch (RuntimeException ignored) {}
         }
 
+        if (Prefs.hudMinimal) {
+            hudView.setText(String.valueOf(hudFps));
+            return;
+        }
         int ping = Pinger.lastMs;
         long secs = playedMs / 1000;
         java.util.List<String> parts = new java.util.ArrayList<>();
@@ -414,6 +421,11 @@ public class FilterAccessibilityService extends AccessibilityService {
         if (Prefs.hudItem[3]) parts.add(String.format(java.util.Locale.US, "%.1f\u00B0C", Saver.batteryTempC));
         if (Prefs.hudItem[4]) parts.add(String.format(java.util.Locale.US, "%d:%02d:%02d",
                 secs / 3600, (secs / 60) % 60, secs % 60));
+        if (Prefs.hudItem[5]) {
+            float perHour = Saver.drainPerHour();
+            parts.add(Saver.isCharging() ? "Charging"
+                    : perHour < 0 ? "--%/h" : String.format(java.util.Locale.US, "%.0f%%/h", perHour));
+        }
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < parts.size(); i++) {
             if (i > 0) sb.append(i % 3 == 0 ? "\n" : "  "); // three per line

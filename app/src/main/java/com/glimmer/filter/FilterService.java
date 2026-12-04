@@ -29,9 +29,17 @@ public class FilterService extends Service {
     static final String ACTION_PRESET_PREV = "com.glimmer.filter.PRESET_PREV";
     static final String ACTION_BRIGHT_UP = "com.glimmer.filter.BRIGHT_UP";
     static final String ACTION_BRIGHT_DOWN = "com.glimmer.filter.BRIGHT_DOWN";
+    static final String ACTION_CONTRAST_UP = "com.glimmer.filter.CONTRAST_UP";
+    static final String ACTION_CONTRAST_DOWN = "com.glimmer.filter.CONTRAST_DOWN";
+    static final String ACTION_WARM_UP = "com.glimmer.filter.WARM_UP";
+    static final String ACTION_WARM_DOWN = "com.glimmer.filter.WARM_DOWN";
+    static final String ACTION_SAVER_TOGGLE = "com.glimmer.filter.SAVER_TOGGLE";
+    static final String ACTION_HUD_TOGGLE = "com.glimmer.filter.HUD_TOGGLE";
+    static final String ACTION_PROFILE_NEXT = "com.glimmer.filter.PROFILE_NEXT";
     private static final int NOTIF_ID = 1;
-    /** How far one Bright +/- tap moves the slider (0..100). */
-    private static final int BRIGHT_STEP = 4;
+    /** How far one +/- tap moves a slider (0..100). */
+    private static final int SLIDER_STEP = 4;
+    private static final int CONTRAST = 1, WARMTH = 3;
     static final String EXTRA_RESULT_CODE = "rc";
     static final String EXTRA_DATA = "data";
     private static final String CHANNEL = "glimmer";
@@ -55,8 +63,7 @@ public class FilterService extends Service {
             return START_NOT_STICKY;
         }
         String act = intent.getAction();
-        if (ACTION_PRESET_NEXT.equals(act) || ACTION_PRESET_PREV.equals(act)
-                || ACTION_BRIGHT_UP.equals(act) || ACTION_BRIGHT_DOWN.equals(act)) {
+        if (isAdjustAction(act)) {
             if (projection == null) {
                 if (instance != this) stopSelf();
                 return START_NOT_STICKY;
@@ -146,25 +153,42 @@ public class FilterService extends Service {
         return START_NOT_STICKY;
     }
 
-    private PendingIntent service(int code, String action) {
-        return PendingIntent.getService(this, code,
-                new Intent(this, FilterService.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
+    private static boolean isAdjustAction(String a) {
+        return ACTION_PRESET_NEXT.equals(a) || ACTION_PRESET_PREV.equals(a)
+                || ACTION_BRIGHT_UP.equals(a) || ACTION_BRIGHT_DOWN.equals(a)
+                || ACTION_CONTRAST_UP.equals(a) || ACTION_CONTRAST_DOWN.equals(a)
+                || ACTION_WARM_UP.equals(a) || ACTION_WARM_DOWN.equals(a)
+                || ACTION_SAVER_TOGGLE.equals(a) || ACTION_HUD_TOGGLE.equals(a)
+                || ACTION_PROFILE_NEXT.equals(a);
     }
 
-    /** The "Glimmer is running" notification: Clip, Screenshot, Stop, plus a preset/brightness row. */
+    /** The "Glimmer is running" notification: Clip, Screenshot, Stop, plus rows of quick settings. */
     private Notification buildNotification() {
         RemoteViews rv = new RemoteViews(getPackageName(), R.layout.notif_adjust);
-        rv.setTextViewText(R.id.notif_title, "Filter: " + presetLabel() + "  \u00B7  Brightness "
-                + signed(Prefs.progress[Presets.BRIGHTNESS] - 50));
+        rv.setTextViewText(R.id.notif_title, "Filter: " + presetLabel());
+        String profile = Prefs.activeProfileName(this);
+        rv.setTextViewText(R.id.notif_status, "Bright " + signed(Prefs.progress[Presets.BRIGHTNESS] - 50)
+                + "  \u00B7  Contrast " + signed(Prefs.progress[CONTRAST] - 50)
+                + "  \u00B7  Warmth " + signed(Prefs.progress[WARMTH] - 50)
+                + "  \u00B7  " + (profile == null ? "No profile" : profile));
+        rv.setTextViewText(R.id.notif_saver, "Saver: " + (Prefs.saver ? "on" : "off"));
+        rv.setTextViewText(R.id.notif_hud, "Stats: " + (Prefs.hud ? "on" : "off"));
         rv.setOnClickPendingIntent(R.id.notif_prev, service(4, ACTION_PRESET_PREV));
         rv.setOnClickPendingIntent(R.id.notif_next, service(5, ACTION_PRESET_NEXT));
         rv.setOnClickPendingIntent(R.id.notif_dim, service(6, ACTION_BRIGHT_DOWN));
         rv.setOnClickPendingIntent(R.id.notif_bright, service(7, ACTION_BRIGHT_UP));
+        rv.setOnClickPendingIntent(R.id.notif_contrast_dn, service(8, ACTION_CONTRAST_DOWN));
+        rv.setOnClickPendingIntent(R.id.notif_contrast_up, service(9, ACTION_CONTRAST_UP));
+        rv.setOnClickPendingIntent(R.id.notif_warm_dn, service(10, ACTION_WARM_DOWN));
+        rv.setOnClickPendingIntent(R.id.notif_warm_up, service(11, ACTION_WARM_UP));
+        rv.setOnClickPendingIntent(R.id.notif_saver, service(12, ACTION_SAVER_TOGGLE));
+        rv.setOnClickPendingIntent(R.id.notif_hud, service(13, ACTION_HUD_TOGGLE));
+        rv.setOnClickPendingIntent(R.id.notif_profile, service(14, ACTION_PROFILE_NEXT));
 
         Notification.Builder nb = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("Glimmer is running")
-                .setContentText("Expand this to change the preset, or use Clip, Screenshot or Stop.")
+                .setContentText("Expand this to change the look, or use Clip, Screenshot or Stop.")
                 .setStyle(new Notification.DecoratedCustomViewStyle())
                 .setCustomBigContentView(rv)
                 .setContentIntent(PendingIntent.getActivity(this, 3,
@@ -176,6 +200,11 @@ public class FilterService extends Service {
         nb.addAction(new Notification.Action.Builder(null, "Screenshot", service(2, ACTION_SHOT)).build());
         nb.addAction(new Notification.Action.Builder(null, "Stop", service(0, ACTION_STOP)).build());
         return nb.build();
+    }
+
+    private PendingIntent service(int code, String action) {
+        return PendingIntent.getService(this, code,
+                new Intent(this, FilterService.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
     }
 
     private static String signed(int d) {
@@ -198,20 +227,37 @@ public class FilterService extends Service {
         return "Custom";
     }
 
-    /** Preset next/previous or brightness +/- from the notification. */
+    private void nudge(int slider, int delta) {
+        Prefs.set(this, slider, Presets.step(Prefs.progress[slider], delta));
+    }
+
+    /** One tap on a notification quick setting. */
     private void adjust(String act) {
-        if (ACTION_BRIGHT_UP.equals(act) || ACTION_BRIGHT_DOWN.equals(act)) {
-            int d = ACTION_BRIGHT_UP.equals(act) ? BRIGHT_STEP : -BRIGHT_STEP;
-            Prefs.set(this, Presets.BRIGHTNESS, Presets.step(Prefs.progress[Presets.BRIGHTNESS], d));
-        } else {
-            java.util.List<int[]> all = allPresetValues();
-            int cur = Presets.indexOf(all, Prefs.progress);
-            int next = Presets.cycle(all.size(), cur, ACTION_PRESET_NEXT.equals(act) ? 1 : -1);
-            if (next < 0) return;
-            Prefs.applyValues(this, all.get(next));
+        switch (act) {
+            case ACTION_BRIGHT_UP: nudge(Presets.BRIGHTNESS, SLIDER_STEP); break;
+            case ACTION_BRIGHT_DOWN: nudge(Presets.BRIGHTNESS, -SLIDER_STEP); break;
+            case ACTION_CONTRAST_UP: nudge(CONTRAST, SLIDER_STEP); break;
+            case ACTION_CONTRAST_DOWN: nudge(CONTRAST, -SLIDER_STEP); break;
+            case ACTION_WARM_UP: nudge(WARMTH, SLIDER_STEP); break;
+            case ACTION_WARM_DOWN: nudge(WARMTH, -SLIDER_STEP); break;
+            case ACTION_SAVER_TOGGLE: Prefs.setSaver(this, !Prefs.saver); break;
+            case ACTION_HUD_TOGGLE: Prefs.setHud(this, !Prefs.hud); break;
+            case ACTION_PROFILE_NEXT: {
+                int n = Prefs.loadProfiles(this).size();
+                if (n == 0) { toast("No profiles yet. Make one in Glimmer."); return; }
+                Prefs.selectProfile(this, Presets.cycle(n, Prefs.activeProfile, 1));
+                break;
+            }
+            default: { // ACTION_PRESET_NEXT / ACTION_PRESET_PREV
+                java.util.List<int[]> all = allPresetValues();
+                int cur = Presets.indexOf(all, Prefs.progress);
+                int next = Presets.cycle(all.size(), cur, ACTION_PRESET_NEXT.equals(act) ? 1 : -1);
+                if (next < 0) return;
+                Prefs.applyValues(this, all.get(next));
+            }
         }
-        DebugLog.log("Notification change: " + presetLabel() + ", brightness "
-                + Prefs.progress[Presets.BRIGHTNESS]);
+        DebugLog.log("Notification change: " + act.substring(act.lastIndexOf('.') + 1) + " -> "
+                + presetLabel() + ", sliders " + java.util.Arrays.toString(Prefs.progress));
         getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification());
     }
 

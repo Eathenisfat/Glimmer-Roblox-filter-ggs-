@@ -4,7 +4,7 @@ A picture filter for Roblox on Android made by claude. Glimmer makes the game lo
 
 It only changes what you see on your screen. It never touches the game itself, so it is **not a mod or an exploit** and doesn't fake your device type. Because it works on the finished picture, it can't add real shadows or reflections.
 
-> **Status: test version (v0.2.0).** It hasn't been tested on a phone yet, so expect bugs.
+> **Status: test version (v0.3.0).** It hasn't been tested on a phone yet, so expect bugs.
 
 ## What you need
 
@@ -34,22 +34,25 @@ A guide opens the first time you launch the app. In short:
 - Live before/after preview, with your own screenshot if you like
 - Quality setting (Full, High, Medium, Low) for less lag and heat
 - Light, dark or automatic app theme
+- A simple first screen (Start, profile, presets, preview); everything else is under "Advanced settings"
+- Game profiles: remember the look and stats overlay choice for each game
 
 **In game**
-- Stats overlay: ping, FPS, battery, temperature, time played. You choose what shows, which corner, the size and the background.
+- Stats overlay: ping, FPS, battery, temperature, time played, battery drain per hour, or a minimal FPS-only mode. You choose what shows, which corner, the size and the background.
 - Battery/heat saver, plus an experimental smart saver that lowers effects when FPS drops and the phone is warm
 
 **Screenshots and clips**
 - Filtered screenshots in Pictures/Glimmer, optionally with the original too
 - Clips of the last 10–120 seconds in Movies/Glimmer: 720p or 1080p, 30 or 60 FPS
 - Clips record **Roblox's sound only, never your microphone**
-- Change preset (previous/next) and brightness from the expanded Glimmer notification without leaving the game
+- From the expanded Glimmer notification, without leaving the game: previous/next preset, brightness, contrast and warmth, saver and stats on/off, and next profile
 - Use them from the Glimmer notification or the "Glimmer clip" and "Glimmer screenshot" Quick Settings tiles. Floating buttons are optional.
 - My clips screen: watch, share or delete clips
 - Optional vibration or sound when something saves
 
 **After you play**
-- FPS and ping graphs for your last 10 sessions
+- FPS, ping and temperature graphs for your last 10 sessions
+- Update check: tells you when a newer Glimmer is on GitHub (about once a day, can be turned off)
 
 ## Privacy
 
@@ -75,5 +78,10 @@ ANDROID_HOME=/path/to/android-sdk gradle --no-daemon assembleDebug
 ```
 
 The APK ends up in `app/build/outputs/apk/debug/`. The source is in `app/src/main/java/com/glimmer/filter/`.
+
+### Tests
+
+- Unit tests (presets, profiles, smart saver, update check, battery drain): `ANDROID_HOME=/path/to/android-sdk gradle --no-daemon testDebugUnitTest`
+- Shader check, no phone needed: `node tools/shader-check/check.js`. It compiles the filter shader in a browser (WebGL) and draws every preset on a test picture (`tools/shader-check/out/presets.png`). Needs Node and Playwright with Chromium. It can't catch problems that only show on a phone's GPU.
 
 The repo includes a debug signing key (`app/glimmer-debug.keystore`, the standard `android` password) so every build installs over the last one. It's only for test builds, not for a store release.
