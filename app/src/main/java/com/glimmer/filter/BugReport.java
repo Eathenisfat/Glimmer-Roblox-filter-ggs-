@@ -29,11 +29,21 @@ final class BugReport {
                 .append(Prefs.CLIP_FPS[Prefs.clipFpsIdx]).append(" FPS, ").append(Prefs.clipSecs).append(" s)")
                 .append(", saver ").append(Prefs.saver ? "on" : "off")
                 .append(", smart saver ").append(Prefs.smart ? "on" : "off").append('\n');
-        // Only whether a key exists, never the key (or the Ollama address).
-        sb.append("AI look: ").append(AiApi.NAMES[Prefs.aiProvider])
-                .append(", key ").append(Prefs.aiKey().isEmpty() ? "not set" : "set")
-                .append(", model ").append(Prefs.aiModel())
-                .append(", style ").append(AiLook.STYLE_NAMES[Prefs.aiStyle]).append('\n');
+        sb.append("Smart picture: autoBrightness ").append(Prefs.autoExposure).append('/').append(Prefs.autoExposureAmt)
+                .append(", liftDark ").append(Prefs.localContrast).append('/').append(Prefs.localContrastAmt)
+                .append(", autoLook ").append(Prefs.autoLook).append('/').append(Prefs.autoLookAmt)
+                .append(", edges ").append(Prefs.edgeSmooth)
+                .append(", colorLook ").append(Prefs.lutOn).append(" look ").append(Prefs.lutLook).append('/').append(Prefs.lutAmt)
+                .append(", colorBlind ").append(Prefs.colorBlindOn).append(" mode ").append(Prefs.colorBlindMode).append('/').append(Prefs.colorBlindAmt)
+                .append(", visibility ").append(Prefs.visibilityBoost).append('/').append(Prefs.visibilityAmt)
+                .append("\nPerformance: stutterDetails ").append(Prefs.stutterOn)
+                .append(", 1%lowItem ").append(Prefs.hudItem[Prefs.HUD_LOW_FPS])
+                .append(", batteryLeftItem ").append(Prefs.hudItem[7])
+                .append(", heatPrediction ").append(Prefs.heatPredict)
+                .append(" (trim level ").append(Saver.trimLevel).append(')')
+                .append("\nLast lag check: ").append(LagCheck.lastHeadline.isEmpty() ? "(none)" : LagCheck.lastHeadline)
+                .append("\nSaver line: ").append(Saver.reason.isEmpty() ? "(none)" : Saver.reason)
+                .append(", heavy effects ").append(Saver.heavyOn ? "on" : "OFF").append('\n');
         sb.append("Android SDK ").append(Build.VERSION.SDK_INT).append('\n');
         String log = DebugLog.text();
         if (log.length() > MAX_LOG_CHARS) {

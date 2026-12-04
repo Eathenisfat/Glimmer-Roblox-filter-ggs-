@@ -21,6 +21,7 @@ import javax.microedition.khronos.opengles.GL10;
 final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f};
+    private static final float[] NEUTRAL_FX = new float[Effects.COUNT];
     // Flips Y because bitmaps are uploaded top row first.
     private static final float[] FLIP = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
     private static final float[] QUAD = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
@@ -31,7 +32,12 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
     private int program, aPos, aTex, uMat, uTexel, uTex;
     private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright, uShadow, uHigh;
     private int[] fxLoc;
-    private int texture;
+    private int[] smartLoc;
+    private int texture, mapTex, lutTex, lutUploaded = -1;
+    private boolean mapStale = true;
+    private final float[] smart = new float[SmartFx.COUNT];
+    private final float[] cbMat = new float[9];
+    private static final float[] NO_CB = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     private int width = 1, height = 1;
 
     PreviewView(Context c) {
@@ -47,7 +53,7 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        String frag = GlRenderer.FRAG
+        String frag = GlRenderer.FRAG_SMART
                 .replace("#extension GL_OES_EGL_image_external : require\n", "")
                 .replace("samplerExternalOES", "sampler2D");
         String vert = GlRenderer.VERT;
@@ -68,6 +74,12 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         uShadow = GLES20.glGetUniformLocation(program, "uShadow");
         uHigh = GLES20.glGetUniformLocation(program, "uHigh");
         fxLoc = GlRenderer.locateFx(program);
+        smartLoc = GlRenderer.locateSmart(program);
+        mapTex = GlRenderer.makeTexture(1, LocalMap.W, LocalMap.H, GLES20.GL_LUMINANCE, flat());
+        lutTex = GlRenderer.makeTexture(2, LutBuilder.WIDTH, LutBuilder.HEIGHT, GLES20.GL_RGBA,
+                GlRenderer.wrap(LutBuilder.build(0)));
+        lutUploaded = 0;
+        mapStale = true;
 
         int[] t = new int[1];
         GLES20.glGenTextures(1, t, 0);
@@ -100,17 +112,43 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
             scene = next;
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, next, 0);
+            mapStale = true;
         }
+        if (mapStale) uploadMap();
         GLES20.glClearColor(0.08f, 0.08f, 0.1f, 1f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         int half = (width - 4) / 2;
         GLES20.glViewport(0, 0, half, height);
-        draw(NEUTRAL);
+        draw(NEUTRAL, false);
         GLES20.glViewport(width - half, 0, half, height);
-        draw(Prefs.values);
+        draw(Prefs.values, true);
     }
 
-    private void draw(float[] v) {
+    /** A brightness map of the sample picture for "Lift dark areas" (the real one comes from the screen). */
+    private void uploadMap() {
+        mapStale = false;
+        Bitmap s = scene;
+        Bitmap small = Bitmap.createScaledBitmap(s, LocalMap.W, LocalMap.H, true);
+        int[] px = new int[LocalMap.COUNT];
+        small.getPixels(px, 0, LocalMap.W, 0, 0, LocalMap.W, LocalMap.H);
+        if (small != s) small.recycle();
+        byte[] m = new byte[LocalMap.COUNT];
+        for (int y = 0; y < LocalMap.H; y++) {          // map row 0 = bottom of the picture
+            for (int x = 0; x < LocalMap.W; x++) {
+                int c = px[(LocalMap.H - 1 - y) * LocalMap.W + x];
+                m[y * LocalMap.W + x] = (byte) Math.round(SceneStats.luma((c >> 16) & 255, (c >> 8) & 255, c & 255) * 255f);
+            }
+        }
+        GlRenderer.updateTexture(1, mapTex, LocalMap.W, LocalMap.H, GLES20.GL_LUMINANCE, GlRenderer.wrap(m));
+    }
+
+    private static java.nio.ByteBuffer flat() {
+        byte[] b = new byte[LocalMap.COUNT];
+        java.util.Arrays.fill(b, (byte) 128);
+        return GlRenderer.wrap(b);
+    }
+
+    private void draw(float[] v, boolean filtered) {
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
@@ -127,7 +165,27 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         GLES20.glUniform1f(uBright, v[6]);
         GLES20.glUniform1f(uShadow, v[7]);
         GLES20.glUniform1f(uHigh, v[8]);
-        GlRenderer.setFx(fxLoc, Prefs.fxValues, 0f);
+        GlRenderer.setFx(fxLoc, filtered ? Prefs.fxValues : NEUTRAL_FX, 0f);
+        if (filtered) {
+            SmartFx.compute(Prefs.localContrast, Prefs.localContrastAmt, Prefs.edgeSmooth,
+                    Prefs.lutOn, Prefs.lutLook, Prefs.lutAmt, Prefs.colorBlindOn, Prefs.colorBlindMode,
+                    Prefs.colorBlindAmt, Prefs.visibilityBoost, Prefs.visibilityAmt, true, smart, cbMat);
+            int look = Prefs.lutLook;
+            if (smart[SmartFx.LUT] > 0f && look != lutUploaded) {
+                GlRenderer.updateTexture(2, lutTex, LutBuilder.WIDTH, LutBuilder.HEIGHT, GLES20.GL_RGBA,
+                        GlRenderer.wrap(LutBuilder.build(look)));
+                lutUploaded = look;
+            }
+        } else {
+            java.util.Arrays.fill(smart, 0f);
+            System.arraycopy(NO_CB, 0, cbMat, 0, 9);
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mapTex);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GlRenderer.setSmart(smartLoc, smart, cbMat);
         quad.position(0);
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
         GLES20.glEnableVertexAttribArray(aPos);

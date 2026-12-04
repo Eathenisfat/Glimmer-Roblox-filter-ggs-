@@ -32,6 +32,15 @@ final class Sessions {
         float[] fps = new float[0];
         float[] ping = new float[0]; // -1 = unknown
         float[] temp = new float[0]; // battery temperature in deg C, empty for older sessions
+        // Stutter details (only when "Record stutter details" was on; absent in older sessions).
+        float low1 = -1;             // 1% low FPS
+        int hitches = -1;
+        float jitter = -1;
+        float[] worstMs = new float[0]; // slowest frame of each second, in ms
+        /** Average battery drain in % per hour, -1 = unknown (or it was charging). */
+        float drain = -1;
+
+        boolean hasFrames() { return low1 >= 0 && hitches >= 0 && worstMs.length > 0; }
     }
 
     private static final ArrayList<Integer> fpsNow = new ArrayList<>();
@@ -39,12 +48,23 @@ final class Sessions {
     /** Battery temperature in tenths of a degree, so it can share the integer averaging. */
     private static final ArrayList<Integer> tempNow = new ArrayList<>();
     private static long startMs;
+    private static float lastDrain = -1;
+    private static boolean chargedDuring;
 
     static synchronized void begin() {
         fpsNow.clear();
         pingNow.clear();
         tempNow.clear();
+        lastDrain = -1;
+        chargedDuring = false;
+        FrameTimer.reset();
         startMs = System.currentTimeMillis();
+    }
+
+    /** Once a second while playing: the battery drain so far (-1 unknown) and whether the phone is charging. */
+    static synchronized void noteBattery(float perHour, boolean charging) {
+        if (charging) chargedDuring = true;
+        if (perHour >= 0) lastDrain = perHour;
     }
 
     /** Once a second while Roblox is in front. */
@@ -78,6 +98,14 @@ final class Sessions {
             s.ping = shrink(pingNow);
             s.temp = shrink(tempNow);
             for (int i = 0; i < s.temp.length; i++) if (s.temp[i] > 0) s.temp[i] /= 10f;
+            s.drain = chargedDuring ? -1 : lastDrain;
+            FrameTimer.Snapshot fr = FrameTimer.snapshot();
+            if (fr != null) {
+                s.low1 = fr.lowFps;
+                s.hitches = fr.hitches;
+                s.jitter = fr.jitter;
+                s.worstMs = FrameStats.shrinkMax(fr.worstMs, POINTS);
+            }
             startMs = 0;
         }
         final Session done = s;
@@ -131,6 +159,15 @@ final class Sessions {
                 s.ping = floats(o.getJSONArray("ping"));
                 org.json.JSONArray t = o.optJSONArray("temp"); // missing in sessions from older versions
                 if (t != null) s.temp = floats(t);
+                // Newer fields: missing in older sessions, which then simply show no stutter lines.
+                JSONArray w = o.optJSONArray("worstMs");
+                if (w != null && o.has("low1") && o.has("hitches")) {
+                    s.low1 = (float) o.optDouble("low1", -1);
+                    s.hitches = o.optInt("hitches", -1);
+                    s.jitter = (float) o.optDouble("jitter", -1);
+                    s.worstMs = floats(w);
+                }
+                s.drain = (float) o.optDouble("drain", -1);
                 out.add(s);
             }
         } catch (Exception e) {
@@ -151,6 +188,13 @@ final class Sessions {
                 for (float v : s.ping) p.put(Math.round(v * 10) / 10.0);
                 for (float v : s.temp) t.put(Math.round(v * 10) / 10.0);
                 o.put("fps", f).put("ping", p).put("temp", t);
+                if (s.hasFrames()) {
+                    JSONArray w = new JSONArray();
+                    for (float v : s.worstMs) w.put(Math.round(v * 10) / 10.0);
+                    o.put("low1", Math.round(s.low1 * 10) / 10.0).put("hitches", s.hitches)
+                            .put("jitter", Math.round(s.jitter * 1000) / 1000.0).put("worstMs", w);
+                }
+                if (s.drain >= 0) o.put("drain", Math.round(s.drain * 10) / 10.0);
                 a.put(o);
             }
             Files.write(file(c).toPath(), a.toString().getBytes(StandardCharsets.UTF_8));

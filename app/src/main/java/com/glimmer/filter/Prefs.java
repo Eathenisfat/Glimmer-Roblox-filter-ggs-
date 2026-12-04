@@ -31,9 +31,11 @@ final class Prefs {
 
     // Stats overlay layout
     static final String[] HUD_ITEMS = {"Ping", "FPS", "Battery", "Temperature", "Time played",
-            "Battery drain per hour"};
-    /** Drain per hour is new, so it starts off; the rest start on. */
-    static final boolean[] HUD_DEFAULT = {true, true, true, true, true, false};
+            "Battery drain per hour", "1% low FPS", "Battery left"};
+    /** The newer items start off; the first five start on. A missing saved key means the default. */
+    static final boolean[] HUD_DEFAULT = {true, true, true, true, true, false, false, false};
+    /** Index of the "1% low FPS" item (it needs frame timing). */
+    static final int HUD_LOW_FPS = 6;
     static final boolean[] hudItem = HUD_DEFAULT.clone();
     /** Show only the FPS, in big text. */
     static volatile boolean hudMinimal = false;
@@ -55,28 +57,41 @@ final class Prefs {
     static volatile boolean autoUpdate = true;
     /** The "Advanced settings" section is open. */
     static volatile boolean advOpen = false;
-    // AI look. Needs the player's own key for the chosen service (Ollama needs an address instead).
-    // Keys stay on this phone and are never logged or put in bug reports.
-    static volatile int aiProvider = 0;
-    static final String[] aiKeys = {"", "", "", ""};
-    static final String[] aiModels = AiApi.DEFAULT_MODEL.clone();
-    /** Address of your Ollama computer, e.g. 192.168.1.5:11434. */
-    static volatile String aiUrl = "";
-    static volatile int aiStyle = 0;
-    /** Index into AiLook.LIVE_SECS: how often live mode sends a new picture. */
-    static volatile int aiLiveIdx = 2;
-    static volatile String aiCustom = "";
-    /** The player has read the notice that a picture is sent to the chosen service when they tap. */
-    static volatile boolean aiConsent = false;
-    // Claude connection (MCP). Off until the player allows it; the server only runs while the filter does.
-    static volatile boolean mcpAllowed = false;
-    static volatile String mcpToken = "";
-    static volatile int mcpPort = 8765;
     /** Index of the active game profile, or -1 for none. */
     static volatile int activeProfile = -1;
     /** Extra effects (see Effects), stored as 0..100. */
     static final int[] fxProgress = Effects.DEFAULT.clone();
     static volatile float[] fxValues = Effects.map(fxProgress);
+    // Smart picture (all off by default). Strengths are 0..100.
+    static volatile boolean autoExposure = false;
+    static volatile int autoExposureAmt = 50;
+    static volatile boolean localContrast = false;
+    static volatile int localContrastAmt = 50;
+    static volatile boolean autoLook = false;
+    static volatile int autoLookAmt = 60;
+    static volatile boolean edgeSmooth = false;
+    static volatile boolean lutOn = false;
+    static volatile int lutLook = 1;          // 0 = Off, see LutBuilder.NAMES
+    static volatile int lutAmt = 70;
+    static volatile boolean colorBlindOn = false;
+    static volatile int colorBlindMode = 2;   // 0 off, 1 protan, 2 deutan, 3 tritan
+    static volatile int colorBlindAmt = 100;
+    static volatile boolean visibilityBoost = false;
+    static volatile int visibilityAmt = 50;
+    // Performance and network (off by default).
+    static volatile boolean stutterOn = false;
+    static volatile boolean heatPredict = false;
+
+    /** Frame timing is recorded when "Record stutter details" is on, or the "1% low FPS" overlay item needs it. */
+    static boolean recordStutter() {
+        return stutterOn || hudItem[HUD_LOW_FPS];
+    }
+
+    /** True if any heavy effect (costs GPU) is switched on. */
+    static boolean anyHeavy() {
+        return localContrast || edgeSmooth || visibilityBoost || fxValues[0] > 0f || fxValues[8] > 0f;
+    }
+
     static final int[] progress = PRESETS[0].clone();
     /** Mapped shader values, read by the GL thread. */
     static volatile float[] values = map(progress);
@@ -85,8 +100,24 @@ final class Prefs {
         return c.getApplicationContext().getSharedPreferences("glimmer", Context.MODE_PRIVATE);
     }
 
+    /**
+     * Older versions had AI look (API keys) and the Claude connection (a secret token). Those features
+     * are gone, so wipe anything they saved once, instead of leaving keys sitting on the phone.
+     */
+    private static void removeOldFeatureData(SharedPreferences s) {
+        if (s.getBoolean("removedAiMcp", false)) return;
+        SharedPreferences.Editor e = s.edit();
+        for (int i = 0; i < 4; i++) { e.remove("aiKey" + i); e.remove("aiModel" + i); }
+        for (String k : new String[]{"aiKey", "aiModel", "aiProvider", "aiUrl", "aiStyle", "aiCustom", "aiConsent",
+                "aiLiveIdx", "mcpAllowed", "mcpToken", "mcpPort"}) {
+            e.remove(k);
+        }
+        e.putBoolean("removedAiMcp", true).apply();
+    }
+
     static void load(Context c) {
         SharedPreferences s = sp(c);
+        removeOldFeatureData(s);
         for (int i = 0; i < progress.length; i++) {
             progress[i] = s.getInt("p" + i, PRESETS[0][i]);
         }
@@ -108,25 +139,33 @@ final class Prefs {
         autoUpdate = s.getBoolean("autoUpdate", true);
         advOpen = s.getBoolean("advOpen", false);
         activeProfile = s.getInt("activeProfile", -1);
-        aiProvider = Math.max(0, Math.min(AiApi.NAMES.length - 1, s.getInt("aiProvider", 0)));
-        for (int i = 0; i < aiKeys.length; i++) {
-            aiKeys[i] = s.getString("aiKey" + i, "");
-            aiModels[i] = s.getString("aiModel" + i, AiApi.DEFAULT_MODEL[i]);
-        }
-        aiUrl = s.getString("aiUrl", "");
-        aiStyle = Math.max(0, Math.min(AiLook.CUSTOM, s.getInt("aiStyle", 0)));
-        aiLiveIdx = Math.max(0, Math.min(AiLook.LIVE_SECS.length - 1, s.getInt("aiLiveIdx", 2)));
-        aiCustom = s.getString("aiCustom", "");
-        aiConsent = s.getBoolean("aiConsent", false);
-        mcpAllowed = s.getBoolean("mcpAllowed", false);
-        mcpToken = s.getString("mcpToken", "");
-        mcpPort = Math.max(1024, Math.min(65535, s.getInt("mcpPort", 8765)));
         hudPos = Math.max(0, Math.min(3, s.getInt("hudPos", 1)));
         hudSize = Math.max(0, Math.min(2, s.getInt("hudSize", 1)));
         hudBg = Math.max(0, Math.min(100, s.getInt("hudBg", 60)));
         for (int i = 0; i < Effects.COUNT; i++) fxProgress[i] = s.getInt("fx" + i, Effects.DEFAULT[i]);
         fxValues = Effects.map(Effects.clamp(fxProgress));
         values = map(progress);
+        autoExposure = s.getBoolean("autoExposure", false);
+        autoExposureAmt = pct(s.getInt("autoExposureAmt", 50));
+        localContrast = s.getBoolean("localContrast", false);
+        localContrastAmt = pct(s.getInt("localContrastAmt", 50));
+        autoLook = s.getBoolean("autoLook", false);
+        autoLookAmt = pct(s.getInt("autoLookAmt", 60));
+        edgeSmooth = s.getBoolean("edgeSmooth", false);
+        lutOn = s.getBoolean("lutOn", false);
+        lutLook = Math.max(0, Math.min(LutBuilder.COUNT - 1, s.getInt("lutLook", 1)));
+        lutAmt = pct(s.getInt("lutAmt", 70));
+        colorBlindOn = s.getBoolean("colorBlindOn", false);
+        colorBlindMode = Math.max(0, Math.min(3, s.getInt("colorBlindMode", 2)));
+        colorBlindAmt = pct(s.getInt("colorBlindAmt", 100));
+        visibilityBoost = s.getBoolean("visibilityBoost", false);
+        visibilityAmt = pct(s.getInt("visibilityAmt", 50));
+        stutterOn = s.getBoolean("stutterOn", false);
+        heatPredict = s.getBoolean("heatPredict", false);
+    }
+
+    private static int pct(int v) {
+        return Math.max(0, Math.min(100, v));
     }
 
     static void setSaver(Context c, boolean v) {
@@ -168,6 +207,14 @@ final class Prefs {
             case "hudPos": hudPos = v; break;
             case "hudSize": hudSize = v; break;
             case "hudBg": hudBg = v; break;
+            case "autoExposureAmt": v = pct(v); autoExposureAmt = v; break;
+            case "localContrastAmt": v = pct(v); localContrastAmt = v; break;
+            case "autoLookAmt": v = pct(v); autoLookAmt = v; break;
+            case "lutLook": v = Math.max(0, Math.min(LutBuilder.COUNT - 1, v)); lutLook = v; break;
+            case "lutAmt": v = pct(v); lutAmt = v; break;
+            case "colorBlindMode": v = Math.max(0, Math.min(3, v)); colorBlindMode = v; break;
+            case "colorBlindAmt": v = pct(v); colorBlindAmt = v; break;
+            case "visibilityAmt": v = pct(v); visibilityAmt = v; break;
             default: return;
         }
         sp(c).edit().putInt(key, v).apply();
@@ -181,6 +228,15 @@ final class Prefs {
             case "hudMinimal": hudMinimal = v; break;
             case "autoUpdate": autoUpdate = v; break;
             case "advOpen": advOpen = v; break;
+            case "autoExposure": autoExposure = v; break;
+            case "localContrast": localContrast = v; break;
+            case "autoLook": autoLook = v; break;
+            case "edgeSmooth": edgeSmooth = v; break;
+            case "lutOn": lutOn = v; break;
+            case "colorBlindOn": colorBlindOn = v; break;
+            case "visibilityBoost": visibilityBoost = v; break;
+            case "stutterOn": stutterOn = v; break;
+            case "heatPredict": heatPredict = v; break;
             default:
                 if (!key.startsWith("hudItem")) return;
                 hudItem[Integer.parseInt(key.substring(7))] = v;
@@ -390,83 +446,6 @@ final class Prefs {
         return a < list.size() ? list.get(a).name : null;
     }
 
-    // ---- AI look ----
-
-    static String aiKey() { return aiKeys[aiProvider]; }
-
-    static String aiModel() { return aiModels[aiProvider]; }
-
-    /** Ready = the notice was accepted, and there's a key (or an address, for Ollama). */
-    static boolean aiReady() {
-        if (!aiConsent) return false;
-        return AiApi.needsKey(aiProvider) ? !aiKey().isEmpty() : AiApi.ollamaBase(aiUrl) != null;
-    }
-
-    /**
-     * @param newKeys one per service; null or blank entries keep the key already saved
-     * @param models  one per service; blank entries fall back to the default model
-     */
-    static void setAi(Context c, int provider, String[] newKeys, String[] models, String url,
-            int style, String custom, int liveIdx) {
-        aiProvider = Math.max(0, Math.min(AiApi.NAMES.length - 1, provider));
-        SharedPreferences.Editor e = sp(c).edit();
-        for (int i = 0; i < aiKeys.length; i++) {
-            if (newKeys != null && newKeys[i] != null && !newKeys[i].trim().isEmpty()) {
-                aiKeys[i] = newKeys[i].replaceAll("\\s", "");
-            }
-            String m = models != null && models[i] != null ? models[i].trim() : "";
-            aiModels[i] = m.isEmpty() ? AiApi.DEFAULT_MODEL[i] : m;
-            e.putString("aiKey" + i, aiKeys[i]).putString("aiModel" + i, aiModels[i]);
-        }
-        aiUrl = url == null ? "" : url.trim();
-        aiStyle = Math.max(0, Math.min(AiLook.CUSTOM, style));
-        aiCustom = custom == null ? "" : custom.trim();
-        aiLiveIdx = Math.max(0, Math.min(AiLook.LIVE_SECS.length - 1, liveIdx));
-        e.putInt("aiLiveIdx", aiLiveIdx).putInt("aiProvider", aiProvider).putString("aiUrl", aiUrl).putInt("aiStyle", aiStyle)
-                .putString("aiCustom", aiCustom).apply();
-    }
-
-    static void setAiConsent(Context c, boolean v) {
-        aiConsent = v;
-        sp(c).edit().putBoolean("aiConsent", v).apply();
-    }
-
-    /** Forgets every saved key (and the Ollama address) and turns AI look off. */
-    static void removeAiKeys(Context c) {
-        SharedPreferences.Editor e = sp(c).edit();
-        for (int i = 0; i < aiKeys.length; i++) { aiKeys[i] = ""; e.remove("aiKey" + i); }
-        aiUrl = "";
-        aiConsent = false;
-        e.remove("aiUrl").putBoolean("aiConsent", false).apply();
-    }
-
-    // ---- Claude connection (MCP) ----
-
-    static void setMcpAllowed(Context c, boolean v) {
-        mcpAllowed = v;
-        sp(c).edit().putBoolean("mcpAllowed", v).apply();
-        if (v) ensureMcpToken(c);
-    }
-
-    /** Makes a token the first time one is needed. */
-    static synchronized String ensureMcpToken(Context c) {
-        if (mcpToken.isEmpty()) {
-            mcpToken = McpAuth.newToken();
-            sp(c).edit().putString("mcpToken", mcpToken).apply();
-        }
-        return mcpToken;
-    }
-
-    static synchronized void regenerateMcpToken(Context c) {
-        mcpToken = McpAuth.newToken();
-        sp(c).edit().putString("mcpToken", mcpToken).apply();
-    }
-
-    static void setMcpPort(Context c, int port) {
-        mcpPort = Math.max(1024, Math.min(65535, port));
-        sp(c).edit().putInt("mcpPort", mcpPort).apply();
-    }
-
     // ---- Update check ----
 
     static long lastUpdateCheck(Context c) { return sp(c).getLong("lastUpdateCheck", 0L); }
@@ -474,17 +453,9 @@ final class Prefs {
     static void setLastUpdateCheck(Context c, long ms) { sp(c).edit().putLong("lastUpdateCheck", ms).apply(); }
 
     private static float[] map(int[] p) {
-        float[] v = new float[COUNT];
-        v[0] = p[0] / 100f;                 // sharpen 0..1
-        v[1] = 0.6f + p[1] / 100f * 0.8f;   // contrast 0.6..1.4
-        v[2] = p[2] / 100f * 2f;            // saturation 0..2
-        v[3] = (p[3] - 50) / 50f;           // warmth -1..1
-        v[4] = p[4] / 100f;                 // glow 0..1
-        v[5] = p[5] / 100f;                 // vignette 0..1
-        v[6] = 0.7f + p[6] / 100f * 0.6f;   // brightness 0.7..1.3
-        v[7] = (p[7] - 50) / 50f;           // shadows -1..1 (up = brighter dark areas)
-        v[8] = (p[8] - 50) / 50f;           // highlights -1..1 (down = softer bright areas)
-        return v;
+        float[] f = new float[COUNT];
+        for (int i = 0; i < COUNT; i++) f[i] = p[i];
+        return Presets.toShader(f);
     }
 
     private Prefs() {}
