@@ -131,6 +131,7 @@ public class FilterAccessibilityService extends AccessibilityService {
     private int pendFront = -1, pendShade = -1, pendCount;
 
     private void evaluate(String p, boolean fromPoll) {
+        if (IgnoredApps.isIgnored(p)) return; // e.g. Game Mode's panel: not a different app
         boolean front = robloxInFront, shade = shadeOpen;
         if (p.equals(getPackageName())) {
             if (fromPoll) return; // our overlays are not "the app on top"
@@ -173,19 +174,6 @@ public class FilterAccessibilityService extends AccessibilityService {
     void requestShot() {
         main.post(() -> {
             GlRenderer.shotRequested = true;
-            if (glView != null) glView.requestRender();
-        });
-    }
-
-    /** Draw one frame now so a picture requested by Claude can be read. */
-    void requestGrab() {
-        main.post(() -> { if (glView != null) glView.requestRender(); });
-    }
-
-    /** Grab one unfiltered frame for the AI look. */
-    void requestAi() {
-        main.post(() -> {
-            GlRenderer.aiRequested = true;
             if (glView != null) glView.requestRender();
         });
     }
@@ -246,7 +234,6 @@ public class FilterAccessibilityService extends AccessibilityService {
             wm.addView(glView, params);
             playedMs = 0;
             GlRenderer.shotRequested = false; // forget any request left from a previous session
-            GlRenderer.aiRequested = false;
             Sessions.begin();
             addHud();
             addControls();
@@ -261,6 +248,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             if (glView != null) {
                 DebugLog.log("Overlay stopped");
                 Sessions.end(this);
+                FrameTimer.setActive(false);
             }
             if (glView != null && wm != null) {
                 try { wm.removeView(glView); } catch (RuntimeException ignored) {}
@@ -412,8 +400,12 @@ public class FilterAccessibilityService extends AccessibilityService {
         int fr = GlRenderer.frames;
         if (dt > 0) hudFps = Math.round((fr - hudLastFrames) * 1000f / dt);
         hudLastFrames = fr;
+        FrameTimer.setActive(robloxInFront && !shadeOpen);
         Saver.onFps(robloxInFront, hudFps);
-        if (robloxInFront && !shadeOpen) Sessions.sample(hudFps, Pinger.lastMs, Saver.batteryTempC);
+        if (robloxInFront && !shadeOpen) {
+            Sessions.sample(hudFps, Pinger.lastMs, Saver.batteryTempC);
+            Sessions.noteBattery(Saver.drainPerHour(), Saver.isCharging());
+        }
 
         boolean show = robloxInFront && !shadeOpen && Prefs.hud && anyHudItem();
         if (hudParams != null && (hudParams.alpha > 0f) != show) updateHudVisibility();
@@ -439,6 +431,13 @@ public class FilterAccessibilityService extends AccessibilityService {
             float perHour = Saver.drainPerHour();
             parts.add(Saver.isCharging() ? "Charging"
                     : perHour < 0 ? "--%/h" : String.format(java.util.Locale.US, "%.0f%%/h", perHour));
+        }
+        if (Prefs.hudItem[6]) {
+            int low = FrameTimer.lowFpsNow();
+            parts.add("1% low " + (low < 0 ? "--" : String.valueOf(low)));
+        }
+        if (Prefs.hudItem[7]) {
+            parts.add(BatteryEstimate.overlay(Saver.isCharging(), Saver.batteryPct, Saver.drainPerHour()));
         }
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < parts.size(); i++) {

@@ -1,7 +1,5 @@
 package com.glimmer.filter;
 
-import org.json.JSONObject;
-
 /**
  * Extra picture effects beyond the nine sliders. They are all post-processing on the finished
  * picture shown on your screen: Glimmer never modifies, hooks or injects into Roblox.
@@ -11,10 +9,6 @@ final class Effects {
     static final String[] NAMES = {
             "Ground gloss", "Horizon height", "Shadow tint", "Highlight tint", "Gamma",
             "Glow size", "Haze", "Film grain", "Color fringe"};
-    /** Names used in the Claude tools (JSON keys). */
-    static final String[] KEYS = {
-            "ground_gloss", "horizon", "shadow_tint", "highlight_tint", "gamma",
-            "glow_size", "haze", "film_grain", "color_fringe"};
     static final String[] HELP = {
             "Fake shiny reflection on the ground: mirrors the brighter parts above the horizon line into the area below it.",
             "Where the ground ends and the horizon is, as % of the screen height from the bottom (used by Ground gloss and Haze).",
@@ -61,34 +55,6 @@ final class Effects {
     static boolean isDefault(int[] v) {
         for (int i = 0; i < COUNT; i++) if (v[i] != DEFAULT[i]) return false;
         return true;
-    }
-
-    /**
-     * Applies the numbers found in {@code args} (by JSON key) on top of {@code current}.
-     * Keys that aren't there are left alone; unknown keys and non-numbers are ignored.
-     */
-    static int[] applyJson(int[] current, JSONObject args) {
-        int[] out = current.clone();
-        if (args != null) {
-            for (int i = 0; i < COUNT; i++) {
-                if (args.has(KEYS[i]) && args.opt(KEYS[i]) instanceof Number) {
-                    out[i] = (int) Math.round(args.optDouble(KEYS[i]));
-                }
-            }
-        }
-        return clamp(out);
-    }
-
-    /** Same for the nine sliders (keys: sharpen, contrast, ...), kept in the AI look's safe ranges. */
-    static int[] applySliderJson(int[] current, JSONObject args) {
-        int[] out = current.clone();
-        if (args != null) {
-            for (int i = 0; i < Presets.COUNT; i++) {
-                String key = Presets.NAMES[i].toLowerCase(java.util.Locale.US);
-                if (args.has(key) && args.opt(key) instanceof Number) out[i] = (int) Math.round(args.optDouble(key));
-            }
-        }
-        return AiLook.clamp(out);
     }
 
     private Effects() {}

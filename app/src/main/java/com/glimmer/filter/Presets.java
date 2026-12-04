@@ -84,6 +84,21 @@ final class Presets {
         return Math.floorMod(current + dir, size);
     }
 
+    /** The nine slider values (0..100, may be fractions) as the numbers the shader uses. */
+    static float[] toShader(float[] p) {
+        float[] v = new float[COUNT];
+        v[0] = p[0] / 100f;                 // sharpen 0..1
+        v[1] = 0.6f + p[1] / 100f * 0.8f;   // contrast 0.6..1.4
+        v[2] = p[2] / 100f * 2f;            // saturation 0..2
+        v[3] = (p[3] - 50) / 50f;           // warmth -1..1
+        v[4] = p[4] / 100f;                 // glow 0..1
+        v[5] = p[5] / 100f;                 // vignette 0..1
+        v[6] = 0.7f + p[6] / 100f * 0.6f;   // brightness 0.7..1.3
+        v[7] = (p[7] - 50) / 50f;           // shadows -1..1
+        v[8] = (p[8] - 50) / 50f;           // highlights -1..1
+        return v;
+    }
+
     /** A slider value moved by {@code delta}, kept between 0 and 100. */
     static int step(int v, int delta) {
         return Math.max(0, Math.min(100, v + delta));

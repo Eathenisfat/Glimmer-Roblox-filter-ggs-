@@ -4,7 +4,7 @@ A picture filter for Roblox on Android made by claude. Glimmer makes the game lo
 
 It only changes what you see on your screen. It never touches the game itself, so it is **not a mod or an exploit** and doesn't fake your device type. Because it works on the finished picture, it can't add real shadows or reflections.
 
-> **Status: test version (v0.4.1).** It hasn't been tested on a phone yet, so expect bugs.
+> **Status: test version (v0.6.0).** It hasn't been tested on a phone yet, so expect bugs.
 
 ## What you need
 
@@ -38,7 +38,7 @@ A guide opens the first time you launch the app. In short:
 - Game profiles: remember the look and stats overlay choice for each game
 
 **In game**
-- Stats overlay: ping, FPS, battery, temperature, time played, battery drain per hour, or a minimal FPS-only mode. You choose what shows, which corner, the size and the background.
+- Stats overlay: ping, FPS, battery, temperature, time played, battery drain per hour, 1% low FPS, battery time left, or a minimal FPS-only mode. You choose what shows, which corner, the size and the background.
 - Battery/heat saver, plus an experimental smart saver that lowers effects when FPS drops and the phone is warm
 
 **Screenshots and clips**
@@ -50,20 +50,34 @@ A guide opens the first time you launch the app. In short:
 - My clips screen: watch, share or delete clips
 - Optional vibration or sound when something saves
 
+**Smart picture** (Advanced settings; every switch is its own and starts OFF; the ones marked heavy can lower FPS, and the saver can switch them off for you when FPS or heat gets bad)
+- Auto brightness: Eases brightness up in dark scenes and down in very bright ones, smoothly with no flicker. Off by default.
+- Lift dark areas (heavy): Brightens dark patches of the screen without washing out the bright parts. Off by default.
+- Auto look: Blends your presets automatically from how dark, colorful and flat the scene is (simple rules, no AI). Off by default.
+- Smooth jagged edges (heavy): Softens stair-step edges with an FXAA-style filter. Off by default.
+- Color look: Four built-in film-style looks (Teal and orange, Faded film, Warm vintage, Cool night). Off by default.
+- Color-blind help: Shifts colors for protanopia, deuteranopia or tritanopia, plus a visibility boost (heavy) that outlines objects. Off by default.
+
+**Performance and network** (Advanced settings; off by default)
+- Stutter details: Records frame times to show 1% low FPS, hitches (frames over 50 ms) and a pacing grade in Sessions, with a frame-time graph, and optionally "1% low FPS" on the stats overlay. Off by default.
+- Lag check: A 15-second test that tells you if lag is from Wi-Fi, router, internet or Roblox. It only runs when you tap "Run lag check". Off by default (nothing runs in the background).
+- Heat prediction: Turns heavy effects off a little early when the phone is heating fast (uses Android's thermal headroom forecast; needs the Auto battery/heat saver; not every phone supports it). Off by default.
+- Battery time left: Estimates how long your battery will last from your drain rate, as "Battery left" on the stats overlay and as drain per hour and "a full charge lasts about X h" in Sessions. Off by default.
+
+All of this only changes or measures what's on your screen; Glimmer never touches Roblox. Untested on a real phone as of v0.6.0.
+
 **After you play**
-- FPS, ping and temperature graphs for your last 10 sessions
-- **AI look (optional, you need your own API key):** tap "AI look" in the notification and an AI looks at one picture of your game and sets Glimmer's sliders for a mood you chose (shiny ground, darker horror, ...). Works with **Gemini (Google), ChatGPT (OpenAI), Claude (Anthropic)** using your own key, or **Ollama** on your own computer (no key, but you give its address). Turn on **AI live** in the notification and it keeps updating the look as the scene changes (each update is one request, so it can cost money or use up a quota). It only sets Glimmer's sliders; it never controls the game. Nothing is sent until you tap, or until you turn live mode on. See the privacy notes below.
+- FPS, ping and temperature graphs for your last 10 sessions (plus 1% low, hitches, pacing, a frame-time graph and battery drain if you turned on stutter details and played long enough)
 - **Extra effects:** ground gloss (a fake mirrored reflection below a horizon line), shadow and highlight tints, gamma, glow size, haze, film grain and a color fringe. They only change the picture on your screen; Glimmer never modifies, hooks or injects into Roblox.
-- **Claude connection (optional, uses your Claude subscription, no API key):** let Claude look at your game and change the filter and extra effects through MCP, including a "live" loop that follows the scene. Off by default and always off when the filter starts. See [CLAUDE-CONNECTION.md](CLAUDE-CONNECTION.md).
 - Update check: tells you when a newer Glimmer is on GitHub (about once a day, can be turned off)
 
 ## Privacy
 
 - Glimmer only captures the Roblox window, never other apps or your notifications.
 - Clips, screenshots, sessions and the debug log stay on your phone.
-- **Claude connection** (only if you allow it and turn it on in the notification): Claude can ask for pictures of your Roblox game and change Glimmer's settings, through your own Claude account. It needs your secret token; keep it private.
-- **AI look is the other exception:** when you tap it, one picture of Roblox (no filter, never your other apps or notifications) and a short instruction go to the service you picked (Gemini, ChatGPT or Claude, with your own key; or your own Ollama computer over plain HTTP on your network). Nothing is sent before you tap (or turn on AI live, which sends a picture every 10 to 60 seconds, your choice). Keys are stored only on your phone and never put in the debug log or bug reports. The service's own terms apply and your key may be billed. A ChatGPT or Claude *chat subscription* is not an API key; you need a key from the developer site (Gemini: aistudio.google.com/apikey, OpenAI: platform.openai.com/api-keys, Anthropic: console.anthropic.com).
-- The only network use is the ping check, which times a connection to roblox.com.
+- The ping check times a connection to roblox.com while you play.
+- The lag check makes a few brief TCP connections (no data is sent) to 1.1.1.1, 8.8.8.8, your router and www.roblox.com, only when you tap "Run lag check". Your Wi-Fi name, addresses and router address are never saved, logged or put in bug reports; only the headline of the last result goes in a bug report.
+- Glimmer asks for two normal permissions that show no prompt, ACCESS_NETWORK_STATE and ACCESS_WIFI_STATE, to read your Wi-Fi signal and find your router for the lag check. It does not use your location.
 
 ## Problems?
 
@@ -86,8 +100,7 @@ The APK ends up in `app/build/outputs/apk/debug/`. The source is in `app/src/mai
 
 ### Tests
 
-- Unit tests (presets, profiles, smart saver, update check, battery drain): `ANDROID_HOME=/path/to/android-sdk gradle --no-daemon testDebugUnitTest`
-- Claude tunnel helper: `node tools/claude-tunnel/test/worker.test.mjs` and `bash tools/claude-tunnel/test/script.test.sh` (pretend Cloudflare, no account needed)
+- Unit tests (presets, profiles, smart saver, update check, battery drain, the Smart picture helpers, the heavy-effects guard, frame statistics / stutter, lag-check verdicts, heat forecast, battery estimate): `ANDROID_HOME=/path/to/android-sdk gradle --no-daemon testDebugUnitTest`
 - Shader check, no phone needed: `node tools/shader-check/check.js`. It compiles the filter shader in a browser (WebGL) and draws every preset and the extra effects on a test picture, and checks that "everything off" changes nothing and that ground gloss only touches the ground (`tools/shader-check/out/presets.png`). Needs Node and Playwright with Chromium. It can't catch problems that only show on a phone's GPU.
 
 The repo includes a debug signing key (`app/glimmer-debug.keystore`, the standard `android` password) so every build installs over the last one. It's only for test builds, not for a store release.

@@ -49,44 +49,17 @@ After a failure: Help > **Send bug report**.
 - [ ] When the phone is warm (38 C or more, shown in the stats overlay) and FPS drops, "Saver: warm and low FPS..." appears.
 - [ ] After about 30 seconds of cooler play the effects come back.
 
-## AI look (new in 0.3.1)
-Needs your own API key for Gemini, ChatGPT or Claude, or Ollama running on a computer on your Wi-Fi.
-- [ ] The AI look section says in orange that you need your own API key.
-- [ ] Set up: pick a service, paste the key (Ollama: enter the computer's address instead), pick a style, Save. The "Before you turn this on" notice appears the first time and when you switch service.
-- [ ] Switching service in the dialog shows that service's own model name and key field; what you typed for another service isn't lost.
-- [ ] "Test connection" says "Works: <service> answered." If it says the model name is unknown, change the Model field (defaults: `gemini-flash-latest`, `gpt-4o-mini`, `claude-haiku-5-5`, `llava`; these were not checked against the live services).
-- [ ] Ollama: with the address of your computer (not localhost) and a vision model such as llava, the test works; a wrong address gives a clear message.
-- [ ] In Roblox, expand the notification and tap "AI look". The title shows "AI is looking..." then "AI is thinking...", then the look changes and the title shows "AI - <name>".
-- [ ] "Shiny, reflective ground" gives a punchier, glossier look. "Horror" gives darker shadows and lower brightness.
-- [ ] After the AI answers, the line under the notification title says what it did, e.g. `AI set "Wet floor": Contrast +12, Glow +20`, or why it failed. The title says "Filter: AI - <name>".
-- [ ] The look changes smoothly over about a second (not a hard jump).
-- [ ] **AI live** (notification, bottom row): tap it; the button says "AI live: on" and a toast warns about requests. The look updates every N seconds while you play (set N in AI look setup). Tap again to turn it off.
-- [ ] Live mode turns itself off after 3 errors in a row (try it with the internet off) and says so.
-- [ ] Live mode is off again after you stop and restart the filter.
-- [ ] If something fails, Help > Send bug report includes the AI steps (service, HTTP code, what the AI set) but never your key.
-- [ ] The AI look is saved to the active game profile, and you can still tweak the sliders afterwards.
-- [ ] Tapping twice quickly or with no internet gives a clear message, not a crash.
-- [ ] Without a key, the notification button says AI look needs your own API key.
-- [ ] Help > Send bug report does NOT contain your key or Ollama address (it only says "key set").
-- [ ] "Remove keys" clears all of them.
-
 ## Extra effects (new in 0.4)
 - [ ] Advanced settings > Extra effects has 9 sliders. Ground gloss shows a soft mirrored reflection on the lower part of the screen (move Horizon height to match where the ground meets the sky in your game).
 - [ ] Shadow/Highlight tint, Gamma, Glow size, Haze, Film grain and Color fringe each visibly do something; "Turn all extra effects off" restores the normal look.
 - [ ] The game still looks normal with all extra effects off, and the phone doesn't get noticeably hotter or laggier with them on (try Quality Medium if it does).
 
-## Claude connection (new in 0.4)
-Needs a Claude account. Way 1 needs Claude Code on a computer on your Wi-Fi.
-- [ ] Advanced settings > Claude connection: tick "Allow Claude to connect" and read the notice. The box shows your phone's address and a masked token. "Copy token" and "Copy live prompt" work.
-- [ ] In the notification (4th row), "Claude: off" becomes "Claude: on" and the status line says Claude is connected. Turning the filter off turns it back off.
-- [ ] From a computer on the same Wi-Fi, `curl -i http://PHONE_IP:8765/` without the token gives 401; with `-H "Authorization: Bearer TOKEN"` it says the connection is on.
-- [ ] Claude Code (command from the app): "use glimmer to show me the status" works; "get a frame" shows a picture of your game.
-- [ ] Claude can change the look: ask for "shiny ground" and a "darker horror" look; sliders and effects in the app update. The look slides in smoothly.
-- [ ] Live: paste the live prompt; Claude keeps adjusting as you move. Stop it; nothing keeps running on the phone.
-- [ ] "New token" makes the old token stop working (401).
-- [ ] Wrong token 10 times quickly makes the phone answer "429" for a minute.
-- [ ] Help > Send bug report shows "Claude tool: ..." lines but never the token or any picture.
-- [ ] Optional: the tunnel way (see CLAUDE-CONNECTION.md) from the Claude app or website.
+## Moto Game Mode (new in 0.5)
+- [ ] On a Motorola, the filter no longer flashes off every few seconds when Game Mode's panel pops up (the log has no more `com.motorola.gamemode -> roblox not in front` lines).
+
+## Removed features (new in 0.5)
+- [ ] There is no AI look, AI live or Claude connection in the app or the notification any more, and the notification has three rows of buttons.
+- [ ] After updating from an older version, nothing about API keys or a Claude token is saved on the phone (they are wiped on the first start).
 
 ## Stats overlay and graphs (new in 0.3)
 - [ ] "Minimal" shows only a big FPS number.
@@ -108,3 +81,21 @@ Needs a Claude account. Way 1 needs Claude Code on a computer on your Wi-Fi.
 
 ## After play
 - [ ] Stopping the filter after 20+ seconds adds a session with FPS and ping graphs.
+
+## New in 0.6.0 (all new switches are OFF by default; Advanced settings > Smart picture and Performance and network)
+- [ ] With every new switch off, the picture looks exactly like v0.5.0 (compare with the Preview).
+- [ ] Auto brightness: walk from a bright area to a dark one; the picture eases over about a second, with no flashing or pumping.
+- [ ] Lift dark areas: dark corners get brighter; bright sky does not turn grey. Note FPS before and after.
+- [ ] Auto look: the look changes gently when the scene changes, not every frame.
+- [ ] Smooth jagged edges: diagonal lines (rooftops, fences) look smoother, and text is not too blurry.
+- [ ] Color look: each of the 4 looks is visibly different; Off looks unchanged; the slider fades it.
+- [ ] Color-blind help: colors shift; a grey stays grey; Visibility boost outlines objects without strong halos.
+- [ ] FPS cost: note FPS with every heavy switch on vs off. When FPS stays low, "Saver: heavy effects off (low FPS)" shows, and "heavy effects back on" appears for a few seconds when they return.
+- [ ] Stutter details: after a session (with "Record stutter details" on), the session dialog shows 1% low, hitch count, pacing (Smooth / Slightly uneven / Uneven) and a frame-time graph. Old sessions open without those lines and without crashing.
+- [ ] Overlay: "1% low FPS" and "Battery left" appear when ticked and show "--" before data arrives; ticking "1% low FPS" turns on "Record stutter details".
+- [ ] Heat prediction: on a warm phone "Saver: heavy effects off (heat rising)" appears and heavy effects come back after cooling, with no flapping. On a phone without support the switch is greyed out with "Not supported on this phone". With the Auto battery/heat saver off, the "Also needs..." line shows.
+- [ ] Lag check: run it on Wi-Fi, on mobile data, and in airplane mode ("No internet connection", no run). Cancel it mid-run. Rotate the phone during a run (no crash). Try near and far from the router. The wording makes sense and the Wi-Fi signal shows a number.
+- [ ] Battery lines: a session of 5 minutes or more shows drain per hour and the full-charge estimate; with the phone charging they are hidden. "Battery left" on the overlay shows "Charging" while plugged in.
+- [ ] Light and dark theme: all new text is readable.
+- [ ] Help > Send bug report shows the new stutter / heat / lag-check lines and no Wi-Fi name or addresses.
+- [ ] Installing over v0.5.0 keeps your old settings and sessions, and Android shows no new permission prompt.
