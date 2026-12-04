@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.view.Surface;
+import android.widget.RemoteViews;
 import android.widget.Toast;
 
 /** Foreground service that owns the screen capture of the chosen app. */
@@ -24,6 +25,13 @@ public class FilterService extends Service {
     static final String ACTION_STOP = "com.glimmer.filter.STOP";
     static final String ACTION_CLIP = "com.glimmer.filter.CLIP";
     static final String ACTION_SHOT = "com.glimmer.filter.SHOT";
+    static final String ACTION_PRESET_NEXT = "com.glimmer.filter.PRESET_NEXT";
+    static final String ACTION_PRESET_PREV = "com.glimmer.filter.PRESET_PREV";
+    static final String ACTION_BRIGHT_UP = "com.glimmer.filter.BRIGHT_UP";
+    static final String ACTION_BRIGHT_DOWN = "com.glimmer.filter.BRIGHT_DOWN";
+    private static final int NOTIF_ID = 1;
+    /** How far one Bright +/- tap moves the slider (0..100). */
+    private static final int BRIGHT_STEP = 4;
     static final String EXTRA_RESULT_CODE = "rc";
     static final String EXTRA_DATA = "data";
     private static final String CHANNEL = "glimmer";
@@ -46,6 +54,16 @@ public class FilterService extends Service {
             shutdown();
             return START_NOT_STICKY;
         }
+        String act = intent.getAction();
+        if (ACTION_PRESET_NEXT.equals(act) || ACTION_PRESET_PREV.equals(act)
+                || ACTION_BRIGHT_UP.equals(act) || ACTION_BRIGHT_DOWN.equals(act)) {
+            if (projection == null) {
+                if (instance != this) stopSelf();
+                return START_NOT_STICKY;
+            }
+            adjust(act);
+            return START_NOT_STICKY;
+        }
         if (ACTION_CLIP.equals(intent.getAction()) || ACTION_SHOT.equals(intent.getAction())) {
             if (projection == null) {
                 // The filter isn't running (old notification or tile): nothing to save.
@@ -61,34 +79,8 @@ public class FilterService extends Service {
         }
 
         createChannel();
-        Intent stop = new Intent(this, FilterService.class).setAction(ACTION_STOP);
-        PendingIntent stopPi = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder nb = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_menu_view)
-                .setContentTitle("Glimmer is running")
-                .setContentText("Expand this to use Clip, Screenshot or Stop.")
-                .setStyle(new Notification.BigTextStyle().bigText(
-                        "Clip saves the last seconds of play. Screenshot saves the current frame. "
-                        + "Neither includes the notification bar."))
-                .setContentIntent(PendingIntent.getActivity(this, 3,
-                        new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        PendingIntent.FLAG_IMMUTABLE))
-                .setOngoing(true);
-        if (Prefs.clip) {
-            nb.addAction(new Notification.Action.Builder(null, "Clip",
-                    PendingIntent.getService(this, 1,
-                            new Intent(this, FilterService.class).setAction(ACTION_CLIP),
-                            PendingIntent.FLAG_IMMUTABLE)).build());
-        }
-        {
-            nb.addAction(new Notification.Action.Builder(null, "Screenshot",
-                    PendingIntent.getService(this, 2,
-                            new Intent(this, FilterService.class).setAction(ACTION_SHOT),
-                            PendingIntent.FLAG_IMMUTABLE)).build());
-        }
-        nb.addAction(new Notification.Action.Builder(null, "Stop", stopPi).build());
-        Notification n = nb.build();
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        Notification n = buildNotification();
+        startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
 
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent data = intent.getParcelableExtra(EXTRA_DATA, Intent.class);
@@ -152,6 +144,75 @@ public class FilterService extends Service {
         Saver.start(this);
         a11y.startOverlay();
         return START_NOT_STICKY;
+    }
+
+    private PendingIntent service(int code, String action) {
+        return PendingIntent.getService(this, code,
+                new Intent(this, FilterService.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** The "Glimmer is running" notification: Clip, Screenshot, Stop, plus a preset/brightness row. */
+    private Notification buildNotification() {
+        RemoteViews rv = new RemoteViews(getPackageName(), R.layout.notif_adjust);
+        rv.setTextViewText(R.id.notif_title, "Filter: " + presetLabel() + "  \u00B7  Brightness "
+                + signed(Prefs.progress[Presets.BRIGHTNESS] - 50));
+        rv.setOnClickPendingIntent(R.id.notif_prev, service(4, ACTION_PRESET_PREV));
+        rv.setOnClickPendingIntent(R.id.notif_next, service(5, ACTION_PRESET_NEXT));
+        rv.setOnClickPendingIntent(R.id.notif_dim, service(6, ACTION_BRIGHT_DOWN));
+        rv.setOnClickPendingIntent(R.id.notif_bright, service(7, ACTION_BRIGHT_UP));
+
+        Notification.Builder nb = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setContentTitle("Glimmer is running")
+                .setContentText("Expand this to change the preset, or use Clip, Screenshot or Stop.")
+                .setStyle(new Notification.DecoratedCustomViewStyle())
+                .setCustomBigContentView(rv)
+                .setContentIntent(PendingIntent.getActivity(this, 3,
+                        new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_IMMUTABLE))
+                .setOnlyAlertOnce(true)
+                .setOngoing(true);
+        if (Prefs.clip) nb.addAction(new Notification.Action.Builder(null, "Clip", service(1, ACTION_CLIP)).build());
+        nb.addAction(new Notification.Action.Builder(null, "Screenshot", service(2, ACTION_SHOT)).build());
+        nb.addAction(new Notification.Action.Builder(null, "Stop", service(0, ACTION_STOP)).build());
+        return nb.build();
+    }
+
+    private static String signed(int d) {
+        return d > 0 ? "+" + d : String.valueOf(d);
+    }
+
+    /** Built-in presets followed by the user's saved ones. */
+    private java.util.List<int[]> allPresetValues() {
+        java.util.List<int[]> all = new java.util.ArrayList<>(java.util.Arrays.asList(Prefs.PRESETS));
+        for (Prefs.Custom c : Prefs.loadCustom(this)) all.add(c.v);
+        return all;
+    }
+
+    private String presetLabel() {
+        int b = Prefs.matchBuiltIn(Prefs.progress);
+        if (b >= 0) return Prefs.PRESET_NAMES[b];
+        for (Prefs.Custom c : Prefs.loadCustom(this)) {
+            if (java.util.Arrays.equals(c.v, Prefs.progress)) return c.name;
+        }
+        return "Custom";
+    }
+
+    /** Preset next/previous or brightness +/- from the notification. */
+    private void adjust(String act) {
+        if (ACTION_BRIGHT_UP.equals(act) || ACTION_BRIGHT_DOWN.equals(act)) {
+            int d = ACTION_BRIGHT_UP.equals(act) ? BRIGHT_STEP : -BRIGHT_STEP;
+            Prefs.set(this, Presets.BRIGHTNESS, Presets.step(Prefs.progress[Presets.BRIGHTNESS], d));
+        } else {
+            java.util.List<int[]> all = allPresetValues();
+            int cur = Presets.indexOf(all, Prefs.progress);
+            int next = Presets.cycle(all.size(), cur, ACTION_PRESET_NEXT.equals(act) ? 1 : -1);
+            if (next < 0) return;
+            Prefs.applyValues(this, all.get(next));
+        }
+        DebugLog.log("Notification change: " + presetLabel() + ", brightness "
+                + Prefs.progress[Presets.BRIGHTNESS]);
+        getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification());
     }
 
     /** The overlay's surface is ready (or resized); (re)connect the capture to it. */

@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <TextView
+        android:id="@+id/notif_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:singleLine="true"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+        android:text="Glimmer is running" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/notif_prev"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:textColor="?android:attr/textColorPrimary"
+            android:text="&#9664; Preset" />
+
+        <Button
+            android:id="@+id/notif_next"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:textColor="?android:attr/textColorPrimary"
+            android:text="Preset &#9654;" />
+
+        <Button
+            android:id="@+id/notif_dim"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:textColor="?android:attr/textColorPrimary"
+            android:text="Bright −" />
+
+        <Button
+            android:id="@+id/notif_bright"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:textColor="?android:attr/textColorPrimary"
+            android:text="Bright +" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,50 @@
+package com.glimmer.filter;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
+import java.util.Arrays;
+
+/** Builds a bug report (phone info, settings, debug log) and shares it as text. */
+final class BugReport {
+    /** Keep the report small enough to paste anywhere. */
+    private static final int MAX_LOG_CHARS = 60_000;
+
+    static String build(Context c) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Glimmer bug report\n");
+        try {
+            sb.append("Version: ").append(c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0).versionName).append('\n');
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        sb.append("Theme: ").append(Theme.NAMES[Prefs.themeMode(c)]).append('\n');
+        sb.append("Sliders: ").append(Arrays.toString(Prefs.progress)).append('\n');
+        sb.append("Quality: ").append(Prefs.QUALITY_NAMES[Prefs.quality])
+                .append(", clips ").append(Prefs.clip ? "on" : "off")
+                .append(" (").append(Prefs.CLIP_RES_NAMES[Prefs.clipRes]).append(' ')
+                .append(Prefs.CLIP_FPS[Prefs.clipFpsIdx]).append(" FPS, ").append(Prefs.clipSecs).append(" s)")
+                .append(", saver ").append(Prefs.saver ? "on" : "off")
+                .append(", smart saver ").append(Prefs.smart ? "on" : "off").append('\n');
+        sb.append("Android SDK ").append(Build.VERSION.SDK_INT).append('\n');
+        String log = DebugLog.text();
+        if (log.length() > MAX_LOG_CHARS) {
+            log = "(older lines cut)\n" + log.substring(log.length() - MAX_LOG_CHARS);
+        }
+        sb.append(log);
+        return sb.toString();
+    }
+
+    /** Opens the share sheet with the report. Nothing is sent until you pick an app. */
+    static void share(Activity a) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "Glimmer bug report")
+                .putExtra(Intent.EXTRA_TEXT, build(a));
+        a.startActivity(Intent.createChooser(send, "Send bug report"));
+    }
+
+    private BugReport() {}
+}
