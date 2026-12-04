@@ -69,6 +69,53 @@ public class McpServerTest {
         assertEquals("pong", new JSONObject(r).getJSONObject("result").getJSONArray("content").getJSONObject(0).getString("text"));
     }
 
+    /** Sends a raw HTTP request (so we control exactly how the body is framed) and returns the whole reply. */
+    private String raw(String request) throws Exception {
+        try (java.net.Socket s = new java.net.Socket("127.0.0.1", server.port())) {
+            s.setSoTimeout(5000);
+            s.getOutputStream().write(request.getBytes(StandardCharsets.ISO_8859_1));
+            s.getOutputStream().flush();
+            return new String(s.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test public void chunkedBodiesWork() throws Exception {
+        // A tunnel or proxy may send the body in chunks with no Content-Length.
+        String json = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
+        String half1 = json.substring(0, 10), half2 = json.substring(10);
+        String reply = raw("POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + TOKEN
+                + "\r\nTransfer-Encoding: chunked\r\n\r\n"
+                + Integer.toHexString(half1.length()) + "\r\n" + half1 + "\r\n"
+                + Integer.toHexString(half2.length()) + ";ext=1\r\n" + half2 + "\r\n0\r\n\r\n");
+        assertTrue(reply, reply.startsWith("HTTP/1.1 200"));
+        assertTrue(reply, reply.contains("ping2"));
+        assertFalse(reply, reply.contains("-32700"));
+    }
+
+    @Test public void chunkedBodyCanHaveTrailersAndUpperCaseHex() throws Exception {
+        String json = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        String reply = raw("POST /mcp HTTP/1.1\r\nAuthorization: Bearer " + TOKEN
+                + "\r\ntransfer-encoding: Chunked\r\n\r\n"
+                + Integer.toHexString(json.length()).toUpperCase() + "\r\n" + json + "\r\n0\r\nX-Trailer: 1\r\n\r\n");
+        assertTrue(reply, reply.startsWith("HTTP/1.1 200"));
+        assertTrue(reply, reply.contains("\"result\""));
+    }
+
+    @Test public void brokenChunkedBodiesAreRefused() throws Exception {
+        String reply = raw("POST /mcp HTTP/1.1\r\nAuthorization: Bearer " + TOKEN
+                + "\r\nTransfer-Encoding: chunked\r\n\r\nZZZ\r\nhello\r\n0\r\n\r\n");
+        assertTrue(reply, reply.startsWith("HTTP/1.1 400"));
+        reply = raw("POST /mcp HTTP/1.1\r\nAuthorization: Bearer " + TOKEN
+                + "\r\nTransfer-Encoding: chunked\r\n\r\n100000\r\nx");
+        assertTrue(reply, reply.startsWith("HTTP/1.1 413"));
+    }
+
+    @Test public void requestsAreLoggedWithoutTheToken() throws Exception {
+        request("POST", "/mcp", TOKEN, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
+        assertTrue(log.toString(), log.stream().anyMatch(l -> l.contains("POST /mcp") && l.contains("200")));
+        assertFalse(log.toString(), log.stream().anyMatch(l -> l.contains(TOKEN)));
+    }
+
     @Test public void notificationsGet202() throws Exception {
         request("POST", "/mcp", TOKEN, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
         assertEquals(202, code[0]);
@@ -81,7 +128,7 @@ public class McpServerTest {
         assertEquals(401, code[0]);
         request("GET", "/", null, null);
         assertEquals(401, code[0]);
-        assertTrue(log.stream().anyMatch(l -> l.contains("refused")));
+        assertTrue(log.stream().anyMatch(l -> l.contains("-> 401")));
         assertFalse(log.stream().anyMatch(l -> l.contains(TOKEN)));   // the token is never logged
     }
 

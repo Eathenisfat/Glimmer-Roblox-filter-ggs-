@@ -131,12 +131,26 @@ final class McpServer {
         }
     }
 
-    /** Turns one request into one response. */
+    /** Turns one request into one response, and notes it in the log (never the token or the contents). */
     byte[] handle(HttpMini.Request r) {
+        byte[] out = handleInner(r);
+        String ua = r.header("user-agent");
+        log.accept("MCP: " + r.method + " " + r.path + " -> " + statusOf(out) + " (" + r.body.length + " bytes in"
+                + (r.header("transfer-encoding") != null ? ", chunked" : "") + ")"
+                + (ua == null ? "" : ", from " + ua.replaceAll("[^A-Za-z0-9 ._/()-]", "?").substring(0, Math.min(40, ua.length()))));
+        return out;
+    }
+
+    private static String statusOf(byte[] response) {
+        String head = new String(response, 0, Math.min(response.length, 20), java.nio.charset.StandardCharsets.ISO_8859_1);
+        String[] p = head.split(" ");
+        return p.length > 1 ? p[1] : "?";
+    }
+
+    private byte[] handleInner(HttpMini.Request r) {
         if (blocked()) return HttpMini.response(429, "text/plain", "Too many wrong tokens. Wait a minute.");
         if (!McpAuth.matches(r.token(), token)) {
             noteBadTry();
-            log.accept("MCP: request refused (wrong or missing token)");
             return HttpMini.response(401, "text/plain", "Missing or wrong token", "WWW-Authenticate: Bearer");
         }
         boolean mcp = r.path.equals("/mcp") || r.path.equals("/mcp/");

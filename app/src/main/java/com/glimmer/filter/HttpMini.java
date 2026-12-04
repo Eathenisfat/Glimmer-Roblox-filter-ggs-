@@ -59,6 +59,12 @@ final class HttpMini {
             if (c <= 0) continue;
             r.headers.put(lines[i].substring(0, c).trim().toLowerCase(java.util.Locale.US), lines[i].substring(c + 1).trim());
         }
+        String te = r.header("transfer-encoding");
+        if (te != null && te.toLowerCase(java.util.Locale.US).contains("chunked")) {
+            // A tunnel or proxy may send the body in chunks with no Content-Length.
+            r.body = readChunked(in, maxBody);
+            return r;
+        }
         String cl = r.header("content-length");
         if (cl != null) {
             int n;
@@ -75,6 +81,45 @@ final class HttpMini {
             r.body = body;
         }
         return r;
+    }
+
+    /** One line (up to the line break), without the line break. */
+    private static String readLine(InputStream in, int max) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        while (true) {
+            int b = in.read();
+            if (b < 0) throw new BadRequest(400, "connection closed");
+            if (b == '\n') break;
+            if (b != '\r') sb.append((char) b);
+            if (sb.length() > max) throw new BadRequest(400, "line too long");
+        }
+        return sb.toString();
+    }
+
+    /** Reads a body sent as chunks: hex size, data, ..., a zero-size chunk, then optional trailers. */
+    private static byte[] readChunked(InputStream in, int maxBody) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        while (true) {
+            String sizeLine = readLine(in, 64);
+            int semi = sizeLine.indexOf(';');           // chunk extensions are ignored
+            if (semi >= 0) sizeLine = sizeLine.substring(0, semi);
+            int size;
+            try { size = Integer.parseInt(sizeLine.trim(), 16); } catch (NumberFormatException e) { throw new BadRequest(400, "bad chunk size"); }
+            if (size < 0) throw new BadRequest(400, "bad chunk size");
+            if (size == 0) break;
+            if ((long) out.size() + size > maxBody) throw new BadRequest(413, "body too big");
+            byte[] chunk = new byte[size];
+            int got = 0;
+            while (got < size) {
+                int k = in.read(chunk, got, size - got);
+                if (k < 0) throw new BadRequest(400, "body cut short");
+                got += k;
+            }
+            out.write(chunk);
+            readLine(in, 8);                            // the line break after the data
+        }
+        while (!readLine(in, 8192).isEmpty()) { /* skip trailer lines */ }
+        return out.toByteArray();
     }
 
     /** A complete response (status line, headers and body) that closes the connection afterwards. */
