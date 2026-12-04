@@ -29,6 +29,11 @@ final class BugReport {
                 .append(Prefs.CLIP_FPS[Prefs.clipFpsIdx]).append(" FPS, ").append(Prefs.clipSecs).append(" s)")
                 .append(", saver ").append(Prefs.saver ? "on" : "off")
                 .append(", smart saver ").append(Prefs.smart ? "on" : "off").append('\n');
+        // Only whether a key exists, never the key (or the Ollama address).
+        sb.append("AI look: ").append(AiApi.NAMES[Prefs.aiProvider])
+                .append(", key ").append(Prefs.aiKey().isEmpty() ? "not set" : "set")
+                .append(", model ").append(Prefs.aiModel())
+                .append(", style ").append(AiLook.STYLE_NAMES[Prefs.aiStyle]).append('\n');
         sb.append("Android SDK ").append(Build.VERSION.SDK_INT).append('\n');
         String log = DebugLog.text();
         if (log.length() > MAX_LOG_CHARS) {

@@ -4,7 +4,7 @@ A picture filter for Roblox on Android made by claude. Glimmer makes the game lo
 
 It only changes what you see on your screen. It never touches the game itself, so it is **not a mod or an exploit** and doesn't fake your device type. Because it works on the finished picture, it can't add real shadows or reflections.
 
-> **Status: test version (v0.3.0).** It hasn't been tested on a phone yet, so expect bugs.
+> **Status: test version (v0.3.1).** It hasn't been tested on a phone yet, so expect bugs.
 
 ## What you need
 
@@ -52,12 +52,14 @@ A guide opens the first time you launch the app. In short:
 
 **After you play**
 - FPS, ping and temperature graphs for your last 10 sessions
+- **AI look (optional, you need your own API key):** tap "AI look" in the notification and an AI looks at one picture of your game and sets Glimmer's sliders for a mood you chose (shiny ground, darker horror, ...). Works with **Gemini (Google), ChatGPT (OpenAI), Claude (Anthropic)** using your own key, or **Ollama** on your own computer (no key, but you give its address). It only sets Glimmer's sliders; it never controls the game. Nothing is sent until you tap. See the privacy notes below.
 - Update check: tells you when a newer Glimmer is on GitHub (about once a day, can be turned off)
 
 ## Privacy
 
 - Glimmer only captures the Roblox window, never other apps or your notifications.
 - Clips, screenshots, sessions and the debug log stay on your phone.
+- **AI look is the one exception:** when you tap it, one picture of Roblox (no filter, never your other apps or notifications) and a short instruction go to the service you picked (Gemini, ChatGPT or Claude, with your own key; or your own Ollama computer over plain HTTP on your network). Nothing is sent before you tap. Keys are stored only on your phone and never put in the debug log or bug reports. The service's own terms apply and your key may be billed. A ChatGPT or Claude *chat subscription* is not an API key; you need a key from the developer site (Gemini: aistudio.google.com/apikey, OpenAI: platform.openai.com/api-keys, Anthropic: console.anthropic.com).
 - The only network use is the ping check, which times a connection to roblox.com.
 
 ## Problems?

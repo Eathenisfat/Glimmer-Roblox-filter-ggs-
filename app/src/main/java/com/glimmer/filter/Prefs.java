@@ -55,6 +55,17 @@ final class Prefs {
     static volatile boolean autoUpdate = true;
     /** The "Advanced settings" section is open. */
     static volatile boolean advOpen = false;
+    // AI look. Needs the player's own key for the chosen service (Ollama needs an address instead).
+    // Keys stay on this phone and are never logged or put in bug reports.
+    static volatile int aiProvider = 0;
+    static final String[] aiKeys = {"", "", "", ""};
+    static final String[] aiModels = AiApi.DEFAULT_MODEL.clone();
+    /** Address of your Ollama computer, e.g. 192.168.1.5:11434. */
+    static volatile String aiUrl = "";
+    static volatile int aiStyle = 0;
+    static volatile String aiCustom = "";
+    /** The player has read the notice that a picture is sent to the chosen service when they tap. */
+    static volatile boolean aiConsent = false;
     /** Index of the active game profile, or -1 for none. */
     static volatile int activeProfile = -1;
     static final int[] progress = PRESETS[0].clone();
@@ -88,6 +99,15 @@ final class Prefs {
         autoUpdate = s.getBoolean("autoUpdate", true);
         advOpen = s.getBoolean("advOpen", false);
         activeProfile = s.getInt("activeProfile", -1);
+        aiProvider = Math.max(0, Math.min(AiApi.NAMES.length - 1, s.getInt("aiProvider", 0)));
+        for (int i = 0; i < aiKeys.length; i++) {
+            aiKeys[i] = s.getString("aiKey" + i, "");
+            aiModels[i] = s.getString("aiModel" + i, AiApi.DEFAULT_MODEL[i]);
+        }
+        aiUrl = s.getString("aiUrl", "");
+        aiStyle = Math.max(0, Math.min(AiLook.CUSTOM, s.getInt("aiStyle", 0)));
+        aiCustom = s.getString("aiCustom", "");
+        aiConsent = s.getBoolean("aiConsent", false);
         hudPos = Math.max(0, Math.min(3, s.getInt("hudPos", 1)));
         hudSize = Math.max(0, Math.min(2, s.getInt("hudSize", 1)));
         hudBg = Math.max(0, Math.min(100, s.getInt("hudBg", 60)));
@@ -335,6 +355,55 @@ final class Prefs {
         if (a < 0) return null;
         java.util.List<Profiles.Profile> list = loadProfiles(c);
         return a < list.size() ? list.get(a).name : null;
+    }
+
+    // ---- AI look ----
+
+    static String aiKey() { return aiKeys[aiProvider]; }
+
+    static String aiModel() { return aiModels[aiProvider]; }
+
+    /** Ready = the notice was accepted, and there's a key (or an address, for Ollama). */
+    static boolean aiReady() {
+        if (!aiConsent) return false;
+        return AiApi.needsKey(aiProvider) ? !aiKey().isEmpty() : AiApi.ollamaBase(aiUrl) != null;
+    }
+
+    /**
+     * @param newKeys one per service; null or blank entries keep the key already saved
+     * @param models  one per service; blank entries fall back to the default model
+     */
+    static void setAi(Context c, int provider, String[] newKeys, String[] models, String url,
+            int style, String custom) {
+        aiProvider = Math.max(0, Math.min(AiApi.NAMES.length - 1, provider));
+        SharedPreferences.Editor e = sp(c).edit();
+        for (int i = 0; i < aiKeys.length; i++) {
+            if (newKeys != null && newKeys[i] != null && !newKeys[i].trim().isEmpty()) {
+                aiKeys[i] = newKeys[i].replaceAll("\\s", "");
+            }
+            String m = models != null && models[i] != null ? models[i].trim() : "";
+            aiModels[i] = m.isEmpty() ? AiApi.DEFAULT_MODEL[i] : m;
+            e.putString("aiKey" + i, aiKeys[i]).putString("aiModel" + i, aiModels[i]);
+        }
+        aiUrl = url == null ? "" : url.trim();
+        aiStyle = Math.max(0, Math.min(AiLook.CUSTOM, style));
+        aiCustom = custom == null ? "" : custom.trim();
+        e.putInt("aiProvider", aiProvider).putString("aiUrl", aiUrl).putInt("aiStyle", aiStyle)
+                .putString("aiCustom", aiCustom).apply();
+    }
+
+    static void setAiConsent(Context c, boolean v) {
+        aiConsent = v;
+        sp(c).edit().putBoolean("aiConsent", v).apply();
+    }
+
+    /** Forgets every saved key (and the Ollama address) and turns AI look off. */
+    static void removeAiKeys(Context c) {
+        SharedPreferences.Editor e = sp(c).edit();
+        for (int i = 0; i < aiKeys.length; i++) { aiKeys[i] = ""; e.remove("aiKey" + i); }
+        aiUrl = "";
+        aiConsent = false;
+        e.remove("aiUrl").putBoolean("aiConsent", false).apply();
     }
 
     // ---- Update check ----

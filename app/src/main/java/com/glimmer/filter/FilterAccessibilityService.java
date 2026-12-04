@@ -177,6 +177,14 @@ public class FilterAccessibilityService extends AccessibilityService {
         });
     }
 
+    /** Grab one unfiltered frame for the AI look. */
+    void requestAi() {
+        main.post(() -> {
+            GlRenderer.aiRequested = true;
+            if (glView != null) glView.requestRender();
+        });
+    }
+
     @Override
     public void onInterrupt() {}
 
@@ -233,6 +241,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             wm.addView(glView, params);
             playedMs = 0;
             GlRenderer.shotRequested = false; // forget any request left from a previous session
+            GlRenderer.aiRequested = false;
             Sessions.begin();
             addHud();
             addControls();

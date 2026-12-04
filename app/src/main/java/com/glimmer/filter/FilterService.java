@@ -36,6 +36,7 @@ public class FilterService extends Service {
     static final String ACTION_SAVER_TOGGLE = "com.glimmer.filter.SAVER_TOGGLE";
     static final String ACTION_HUD_TOGGLE = "com.glimmer.filter.HUD_TOGGLE";
     static final String ACTION_PROFILE_NEXT = "com.glimmer.filter.PROFILE_NEXT";
+    static final String ACTION_AI = "com.glimmer.filter.AI";
     private static final int NOTIF_ID = 1;
     /** How far one +/- tap moves a slider (0..100). */
     private static final int SLIDER_STEP = 4;
@@ -63,6 +64,14 @@ public class FilterService extends Service {
             return START_NOT_STICKY;
         }
         String act = intent.getAction();
+        if (ACTION_AI.equals(act)) {
+            if (projection == null) {
+                if (instance != this) stopSelf();
+                return START_NOT_STICKY;
+            }
+            aiLook();
+            return START_NOT_STICKY;
+        }
         if (isAdjustAction(act)) {
             if (projection == null) {
                 if (instance != this) stopSelf();
@@ -147,6 +156,7 @@ public class FilterService extends Service {
             ClipRecorder.current = cr;
         }
         GlRenderer.shotSink = this::saveScreenshots;
+        GlRenderer.aiSink = this::onAiFrame;
         if (Prefs.sound) Feedback.preload();
         Saver.start(this);
         a11y.startOverlay();
@@ -165,7 +175,7 @@ public class FilterService extends Service {
     /** The "Glimmer is running" notification: Clip, Screenshot, Stop, plus rows of quick settings. */
     private Notification buildNotification() {
         RemoteViews rv = new RemoteViews(getPackageName(), R.layout.notif_adjust);
-        rv.setTextViewText(R.id.notif_title, "Filter: " + presetLabel());
+        rv.setTextViewText(R.id.notif_title, aiNote != null ? aiNote : "Filter: " + presetLabel());
         String profile = Prefs.activeProfileName(this);
         rv.setTextViewText(R.id.notif_status, "Bright " + signed(Prefs.progress[Presets.BRIGHTNESS] - 50)
                 + "  \u00B7  Contrast " + signed(Prefs.progress[CONTRAST] - 50)
@@ -184,6 +194,7 @@ public class FilterService extends Service {
         rv.setOnClickPendingIntent(R.id.notif_saver, service(12, ACTION_SAVER_TOGGLE));
         rv.setOnClickPendingIntent(R.id.notif_hud, service(13, ACTION_HUD_TOGGLE));
         rv.setOnClickPendingIntent(R.id.notif_profile, service(14, ACTION_PROFILE_NEXT));
+        rv.setOnClickPendingIntent(R.id.notif_ai, service(15, ACTION_AI));
 
         Notification.Builder nb = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
@@ -219,6 +230,7 @@ public class FilterService extends Service {
     }
 
     private String presetLabel() {
+        if (aiValues != null && java.util.Arrays.equals(aiValues, Prefs.progress)) return "AI \u2013 " + aiName;
         int b = Prefs.matchBuiltIn(Prefs.progress);
         if (b >= 0) return Prefs.PRESET_NAMES[b];
         for (Prefs.Custom c : Prefs.loadCustom(this)) {
@@ -259,6 +271,121 @@ public class FilterService extends Service {
         DebugLog.log("Notification change: " + act.substring(act.lastIndexOf('.') + 1) + " -> "
                 + presetLabel() + ", sliders " + java.util.Arrays.toString(Prefs.progress));
         getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification());
+    }
+
+    // ---- AI look ----
+
+    private volatile boolean aiBusy;
+    private volatile String aiNote;        // shown in the notification while the AI works
+    private int[] aiValues;                // the last look the AI picked, to show its name
+    private String aiName = "";
+    private long lastAiMs;
+    private static final int AI_MAX_SIDE = 640;
+    private static final long AI_MIN_GAP_MS = 5000;
+
+    private void refreshNotification() {
+        main.post(() -> getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification()));
+    }
+
+    /** "AI look" tapped: grab one plain frame and let the AI pick the sliders. */
+    private void aiLook() {
+        if (!Prefs.aiReady()) {
+            toast("AI look needs your own API key. Set it up in Glimmer: Advanced settings > AI look.");
+            return;
+        }
+        if (!active) { toast("Open Roblox first."); return; }
+        if (aiBusy) { toast("The AI is still working on it..."); return; }
+        long now = System.currentTimeMillis();
+        if (now - lastAiMs < AI_MIN_GAP_MS) { toast("Wait a few seconds between AI looks."); return; }
+        FilterAccessibilityService a = FilterAccessibilityService.instance;
+        if (a == null) return;
+        lastAiMs = now;
+        aiBusy = true;
+        aiNote = "AI is looking at the game...";
+        refreshNotification();
+        DebugLog.log("AI look: asking for a frame (style " + AiLook.STYLE_NAMES[Prefs.aiStyle] + ")");
+        a.requestAi();
+        // If no frame arrives (a frozen screen, for example), don't stay stuck.
+        main.postDelayed(() -> {
+            if (aiBusy && aiNote != null && aiNote.startsWith("AI is looking")) {
+                aiBusy = false; aiNote = null;
+                toast("Couldn't grab a picture. Try again.");
+                refreshNotification();
+            }
+        }, 8000);
+    }
+
+    /** Runs on the GL thread with one frame without the filter. */
+    private void onAiFrame(android.graphics.Bitmap plain) {
+        try {
+            sendFrameToAi(plain);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            DebugLog.log("AI look: couldn't prepare the picture: " + e.getClass().getSimpleName());
+            aiBusy = false; aiNote = null;
+            toast("Couldn't prepare the picture. Try again.");
+            refreshNotification();
+        }
+    }
+
+    private void sendFrameToAi(android.graphics.Bitmap plain) {
+        byte[] jpeg;
+        try {
+            int w = plain.getWidth(), h = plain.getHeight();
+            float k = Math.min(1f, AI_MAX_SIDE / (float) Math.max(w, h));
+            android.graphics.Bitmap small = k < 1f
+                    ? android.graphics.Bitmap.createScaledBitmap(plain, Math.max(1, Math.round(w * k)),
+                            Math.max(1, Math.round(h * k)), true)
+                    : plain;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out);
+            jpeg = out.toByteArray();
+            if (small != plain) small.recycle();
+        } finally {
+            plain.recycle();
+        }
+        aiNote = "AI is thinking...";
+        refreshNotification();
+        new Thread(() -> askAi(jpeg), "glimmer-ai").start();
+    }
+
+    private void askAi(byte[] jpeg) {
+        String failure = null;
+        AiLook.Look look = null;
+        try {
+            final int provider = Prefs.aiProvider;
+            AiApi.Request req = AiApi.build(provider, Prefs.aiModel(), Prefs.aiKey(), Prefs.aiUrl,
+                    AiLook.prompt(Prefs.aiStyle, Prefs.aiCustom), jpeg);
+            AiApi.Reply r = AiApi.call(provider, req);
+            if (r.code != 200) {
+                DebugLog.log("AI look failed: " + AiApi.NAMES[provider] + " HTTP " + r.code);
+                failure = AiApi.explainFailure(provider, r);
+            } else {
+                look = AiLook.parse(AiApi.answerText(provider, r.body));
+                if (look == null) {
+                    DebugLog.log("AI look: the answer wasn't usable");
+                    failure = "The AI's answer wasn't usable. Try again.";
+                }
+            }
+        } catch (Exception e) {
+            DebugLog.log("AI look error: " + e.getClass().getSimpleName());
+            failure = "Something went wrong with the AI look.";
+        }
+        final AiLook.Look result = look;
+        final String error = failure;
+        main.post(() -> {
+            aiBusy = false;
+            aiNote = null;
+            if (projection != null && result != null) {
+                Prefs.applyValues(this, result.values);
+                aiValues = result.values.clone();
+                aiName = result.name;
+                DebugLog.log("AI look applied: " + result.name);
+                toast("AI look: " + result.name);
+            } else if (error != null) {
+                toast(error);
+            }
+            if (projection != null) refreshNotification();
+        });
     }
 
     /** The overlay's surface is ready (or resized); (re)connect the capture to it. */
@@ -310,6 +437,8 @@ public class FilterService extends Service {
             new Thread(cr::stop, "glimmer-clip-stop").start();
         }
         GlRenderer.shotSink = null;
+        GlRenderer.aiSink = null;
+        aiBusy = false;
         instance = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();

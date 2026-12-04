@@ -95,6 +95,9 @@ final class GlRenderer implements GLSurfaceView.Renderer {
 
     /** Set to ask for one filtered screenshot; delivered to shotSink on the GL thread. */
     static volatile boolean shotRequested;
+    /** Set to ask for one frame without the filter, for the AI look; delivered to aiSink on the GL thread. */
+    static volatile boolean aiRequested;
+    static volatile java.util.function.Consumer<Bitmap> aiSink;
     /** Gets (filtered, original-or-null). */
     static volatile BiConsumer<Bitmap, Bitmap> shotSink;
     private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f};
@@ -173,6 +176,13 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         }
         surfaceTexture.getTransformMatrix(texMatrix);
 
+        if (aiRequested) {
+            aiRequested = false;
+            drawScene(true); // the plain frame, so the AI judges the real scene
+            Bitmap plain = readPixels();
+            java.util.function.Consumer<Bitmap> ai = aiSink;
+            if (ai != null) ai.accept(plain); else plain.recycle();
+        }
         if (shotRequested) {
             shotRequested = false;
             // Draw the plain frame first (if wanted), read it, then the filtered one on top.

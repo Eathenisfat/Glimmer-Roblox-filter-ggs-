@@ -10,8 +10,8 @@ android {
         applicationId 'com.glimmer.filter'
         minSdk 34
         targetSdk 34
-        versionCode 3
-        versionName '0.3.0'
+        versionCode 4
+        versionName '0.3.1'
     }
     // One fixed debug key, so every new APK installs over the old one (no uninstall needed).
     signingConfigs {
@@ -35,4 +35,6 @@ android {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+    // The phone has org.json built in; unit tests on a computer need their own copy.
+    testImplementation 'org.json:json:20231013'
 }

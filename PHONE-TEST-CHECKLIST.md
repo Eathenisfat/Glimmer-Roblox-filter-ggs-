@@ -49,6 +49,21 @@ After a failure: Help > **Send bug report**.
 - [ ] When the phone is warm (38 C or more, shown in the stats overlay) and FPS drops, "Saver: warm and low FPS..." appears.
 - [ ] After about 30 seconds of cooler play the effects come back.
 
+## AI look (new in 0.3.1)
+Needs your own API key for Gemini, ChatGPT or Claude, or Ollama running on a computer on your Wi-Fi.
+- [ ] The AI look section says in orange that you need your own API key.
+- [ ] Set up: pick a service, paste the key (Ollama: enter the computer's address instead), pick a style, Save. The "Before you turn this on" notice appears the first time and when you switch service.
+- [ ] Switching service in the dialog shows that service's own model name and key field; what you typed for another service isn't lost.
+- [ ] "Test connection" says "Works: <service> answered." If it says the model name is unknown, change the Model field (defaults: `gemini-flash-latest`, `gpt-4o-mini`, `claude-haiku-5-5`, `llava`; these were not checked against the live services).
+- [ ] Ollama: with the address of your computer (not localhost) and a vision model such as llava, the test works; a wrong address gives a clear message.
+- [ ] In Roblox, expand the notification and tap "AI look". The title shows "AI is looking..." then "AI is thinking...", then the look changes and the title shows "AI - <name>".
+- [ ] "Shiny, reflective ground" gives a punchier, glossier look. "Horror" gives darker shadows and lower brightness.
+- [ ] The AI look is saved to the active game profile, and you can still tweak the sliders afterwards.
+- [ ] Tapping twice quickly or with no internet gives a clear message, not a crash.
+- [ ] Without a key, the notification button says AI look needs your own API key.
+- [ ] Help > Send bug report does NOT contain your key or Ollama address (it only says "key set").
+- [ ] "Remove keys" clears all of them.
+
 ## Stats overlay and graphs (new in 0.3)
 - [ ] "Minimal" shows only a big FPS number.
 - [ ] "Battery drain per hour" is on the Show list (off by default). It shows "--%/h" for the first several minutes, then a number; "Charging" when plugged in.
