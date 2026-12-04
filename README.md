@@ -1,6 +1,6 @@
 # Glimmer
 
-A picture filter for Roblox on Android. Glimmer makes the game look sharper, more colorful or warmer, a bit like shaders, and can save clips and screenshots.
+A picture filter for Roblox on Android made by claude. Glimmer makes the game look sharper, more colorful or warmer, a bit like shaders, and can save clips and screenshots.
 
 It only changes what you see on your screen. It never touches the game itself, so it is **not a mod or an exploit** and doesn't fake your device type. Because it works on the finished picture, it can't add real shadows or reflections.
 
