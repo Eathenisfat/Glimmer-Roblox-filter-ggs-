@@ -11,7 +11,7 @@ android {
         minSdk 34
         targetSdk 34
         versionCode 1
-        versionName '1.0'
+        versionName '0.1.0'
     }
     // One fixed debug key, so every new APK installs over the old one (no uninstall needed).
     signingConfigs {
