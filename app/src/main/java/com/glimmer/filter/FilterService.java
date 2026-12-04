@@ -37,6 +37,7 @@ public class FilterService extends Service {
     static final String ACTION_HUD_TOGGLE = "com.glimmer.filter.HUD_TOGGLE";
     static final String ACTION_PROFILE_NEXT = "com.glimmer.filter.PROFILE_NEXT";
     static final String ACTION_AI = "com.glimmer.filter.AI";
+    static final String ACTION_AI_LIVE = "com.glimmer.filter.AI_LIVE";
     private static final int NOTIF_ID = 1;
     /** How far one +/- tap moves a slider (0..100). */
     private static final int SLIDER_STEP = 4;
@@ -64,12 +65,12 @@ public class FilterService extends Service {
             return START_NOT_STICKY;
         }
         String act = intent.getAction();
-        if (ACTION_AI.equals(act)) {
+        if (ACTION_AI.equals(act) || ACTION_AI_LIVE.equals(act)) {
             if (projection == null) {
                 if (instance != this) stopSelf();
                 return START_NOT_STICKY;
             }
-            aiLook();
+            if (ACTION_AI.equals(act)) requestAiLook(false); else toggleAiLive();
             return START_NOT_STICKY;
         }
         if (isAdjustAction(act)) {
@@ -177,12 +178,13 @@ public class FilterService extends Service {
         RemoteViews rv = new RemoteViews(getPackageName(), R.layout.notif_adjust);
         rv.setTextViewText(R.id.notif_title, aiNote != null ? aiNote : "Filter: " + presetLabel());
         String profile = Prefs.activeProfileName(this);
-        rv.setTextViewText(R.id.notif_status, "Bright " + signed(Prefs.progress[Presets.BRIGHTNESS] - 50)
+        rv.setTextViewText(R.id.notif_status, aiResult != null ? aiResult : "Bright " + signed(Prefs.progress[Presets.BRIGHTNESS] - 50)
                 + "  \u00B7  Contrast " + signed(Prefs.progress[CONTRAST] - 50)
                 + "  \u00B7  Warmth " + signed(Prefs.progress[WARMTH] - 50)
                 + "  \u00B7  " + (profile == null ? "No profile" : profile));
         rv.setTextViewText(R.id.notif_saver, "Saver: " + (Prefs.saver ? "on" : "off"));
         rv.setTextViewText(R.id.notif_hud, "Stats: " + (Prefs.hud ? "on" : "off"));
+        rv.setTextViewText(R.id.notif_ai_live, "AI live: " + (aiLive ? "on" : "off"));
         rv.setOnClickPendingIntent(R.id.notif_prev, service(4, ACTION_PRESET_PREV));
         rv.setOnClickPendingIntent(R.id.notif_next, service(5, ACTION_PRESET_NEXT));
         rv.setOnClickPendingIntent(R.id.notif_dim, service(6, ACTION_BRIGHT_DOWN));
@@ -195,6 +197,7 @@ public class FilterService extends Service {
         rv.setOnClickPendingIntent(R.id.notif_hud, service(13, ACTION_HUD_TOGGLE));
         rv.setOnClickPendingIntent(R.id.notif_profile, service(14, ACTION_PROFILE_NEXT));
         rv.setOnClickPendingIntent(R.id.notif_ai, service(15, ACTION_AI));
+        rv.setOnClickPendingIntent(R.id.notif_ai_live, service(16, ACTION_AI_LIVE));
 
         Notification.Builder nb = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
@@ -245,6 +248,7 @@ public class FilterService extends Service {
 
     /** One tap on a notification quick setting. */
     private void adjust(String act) {
+        aiResult = null; // you changed something yourself, so show the normal status line again
         switch (act) {
             case ACTION_BRIGHT_UP: nudge(Presets.BRIGHTNESS, SLIDER_STEP); break;
             case ACTION_BRIGHT_DOWN: nudge(Presets.BRIGHTNESS, -SLIDER_STEP); break;
@@ -276,41 +280,89 @@ public class FilterService extends Service {
     // ---- AI look ----
 
     private volatile boolean aiBusy;
-    private volatile String aiNote;        // shown in the notification while the AI works
+    private volatile String aiNote;        // shown as the title while the AI works
+    private volatile String aiResult;      // last outcome, shown under the title until you change something
     private int[] aiValues;                // the last look the AI picked, to show its name
     private String aiName = "";
     private long lastAiMs;
+    private boolean aiLive;                // live mode: runtime only, always off when the filter starts
+    private int aiFailures;                // errors in a row while live
+    private boolean aiAuto;                // the request in flight came from live mode
     private static final int AI_MAX_SIDE = 640;
     private static final long AI_MIN_GAP_MS = 5000;
+    private static final int AI_LIVE_MAX_ERRORS = 3;
 
     private void refreshNotification() {
         main.post(() -> getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification()));
     }
 
-    /** "AI look" tapped: grab one plain frame and let the AI pick the sliders. */
-    private void aiLook() {
-        if (!Prefs.aiReady()) {
-            toast("AI look needs your own API key. Set it up in Glimmer: Advanced settings > AI look.");
+    /** Live mode: every few seconds, ask for a new look. */
+    private final Runnable liveTick = new Runnable() {
+        @Override public void run() {
+            if (!aiLive) return;
+            if (active && !aiBusy) requestAiLook(true);
+            main.postDelayed(this, AiLook.LIVE_SECS[Prefs.aiLiveIdx] * 1000L);
+        }
+    };
+
+    private void toggleAiLive() {
+        if (aiLive) {
+            stopAiLive("AI live is off.");
             return;
         }
-        if (!active) { toast("Open Roblox first."); return; }
-        if (aiBusy) { toast("The AI is still working on it..."); return; }
+        if (!Prefs.aiReady()) {
+            toast("AI live needs your own API key. Set it up in Glimmer: Advanced settings > AI look.");
+            return;
+        }
+        aiLive = true;
+        aiFailures = 0;
+        aiResult = "AI live is on: a new picture goes to the AI "
+                + AiLook.LIVE_NAMES[Prefs.aiLiveIdx] + " while you play.";
+        toast("AI live on. Each update is one request, so this can use up your quota or cost money.");
+        DebugLog.log("AI live on (" + AiLook.LIVE_NAMES[Prefs.aiLiveIdx] + ")");
+        main.removeCallbacks(liveTick);
+        main.post(liveTick);
+        refreshNotification();
+    }
+
+    private void stopAiLive(String message) {
+        aiLive = false;
+        main.removeCallbacks(liveTick);
+        DebugLog.log("AI live off: " + message);
+        if (message != null) { aiResult = message; toast(message); }
+        refreshNotification();
+    }
+
+    /**
+     * Grab one plain frame and let the AI pick the sliders.
+     * @param auto true when live mode asked (no pop-up messages for the small things)
+     */
+    private void requestAiLook(boolean auto) {
+        if (!Prefs.aiReady()) {
+            if (auto) stopAiLive("AI live stopped: it needs your own API key."); else
+                toast("AI look needs your own API key. Set it up in Glimmer: Advanced settings > AI look.");
+            return;
+        }
+        if (!active) { if (!auto) toast("Open Roblox first."); return; }
+        if (aiBusy) { if (!auto) toast("The AI is still working on it..."); return; }
         long now = System.currentTimeMillis();
-        if (now - lastAiMs < AI_MIN_GAP_MS) { toast("Wait a few seconds between AI looks."); return; }
+        if (now - lastAiMs < AI_MIN_GAP_MS) { if (!auto) toast("Wait a few seconds between AI looks."); return; }
         FilterAccessibilityService a = FilterAccessibilityService.instance;
         if (a == null) return;
         lastAiMs = now;
         aiBusy = true;
-        aiNote = "AI is looking at the game...";
+        aiAuto = auto;
+        aiNote = auto ? "AI live: looking..." : "AI is looking at the game...";
         refreshNotification();
-        DebugLog.log("AI look: asking for a frame (style " + AiLook.STYLE_NAMES[Prefs.aiStyle] + ")");
+        DebugLog.log("AI look: asking for a frame (" + AiApi.NAMES[Prefs.aiProvider] + ", style "
+                + AiLook.STYLE_NAMES[Prefs.aiStyle] + (auto ? ", live" : "") + ")");
         a.requestAi();
         // If no frame arrives (a frozen screen, for example), don't stay stuck.
         main.postDelayed(() -> {
-            if (aiBusy && aiNote != null && aiNote.startsWith("AI is looking")) {
+            if (aiBusy && aiNote != null && aiNote.contains("looking")) {
                 aiBusy = false; aiNote = null;
-                toast("Couldn't grab a picture. Try again.");
-                refreshNotification();
+                DebugLog.log("AI look: no picture arrived");
+                aiOutcome(null, "Couldn't grab a picture. Try again.");
             }
         }, 8000);
     }
@@ -322,8 +374,7 @@ public class FilterService extends Service {
         } catch (RuntimeException | OutOfMemoryError e) {
             DebugLog.log("AI look: couldn't prepare the picture: " + e.getClass().getSimpleName());
             aiBusy = false; aiNote = null;
-            toast("Couldn't prepare the picture. Try again.");
-            refreshNotification();
+            aiOutcome(null, "Couldn't prepare the picture. Try again.");
         }
     }
 
@@ -343,26 +394,30 @@ public class FilterService extends Service {
         } finally {
             plain.recycle();
         }
-        aiNote = "AI is thinking...";
+        aiNote = aiAuto ? "AI live: thinking..." : "AI is thinking...";
         refreshNotification();
-        new Thread(() -> askAi(jpeg), "glimmer-ai").start();
+        final boolean auto = aiAuto;
+        new Thread(() -> askAi(jpeg, auto), "glimmer-ai").start();
     }
 
-    private void askAi(byte[] jpeg) {
+    private void askAi(byte[] jpeg, boolean auto) {
         String failure = null;
         AiLook.Look look = null;
         try {
             final int provider = Prefs.aiProvider;
+            // Live mode also tells the AI the current sliders, so updates stay steady.
             AiApi.Request req = AiApi.build(provider, Prefs.aiModel(), Prefs.aiKey(), Prefs.aiUrl,
-                    AiLook.prompt(Prefs.aiStyle, Prefs.aiCustom), jpeg);
+                    AiLook.prompt(Prefs.aiStyle, Prefs.aiCustom, auto ? Prefs.progress.clone() : null), jpeg);
             AiApi.Reply r = AiApi.call(provider, req);
             if (r.code != 200) {
                 DebugLog.log("AI look failed: " + AiApi.NAMES[provider] + " HTTP " + r.code);
                 failure = AiApi.explainFailure(provider, r);
             } else {
-                look = AiLook.parse(AiApi.answerText(provider, r.body));
+                String text = AiApi.answerText(provider, r.body);
+                look = AiLook.parse(text);
                 if (look == null) {
-                    DebugLog.log("AI look: the answer wasn't usable");
+                    DebugLog.log("AI look: answer not usable: "
+                            + (text == null ? "(empty or blocked)" : text.substring(0, Math.min(120, text.length()))));
                     failure = "The AI's answer wasn't usable. Try again.";
                 }
             }
@@ -375,17 +430,58 @@ public class FilterService extends Service {
         main.post(() -> {
             aiBusy = false;
             aiNote = null;
-            if (projection != null && result != null) {
-                Prefs.applyValues(this, result.values);
-                aiValues = result.values.clone();
-                aiName = result.name;
-                DebugLog.log("AI look applied: " + result.name);
-                toast("AI look: " + result.name);
-            } else if (error != null) {
-                toast(error);
-            }
-            if (projection != null) refreshNotification();
+            if (projection == null) return;
+            aiOutcome(result, error);
         });
+    }
+
+    /** Applies a look, or records the failure, and updates the notification. Main thread. */
+    private void aiOutcome(AiLook.Look look, String error) {
+        if (look != null) {
+            aiFailures = 0;
+            int[] before = Prefs.progress.clone();
+            String change = AiLook.describeChange(before, look.values);
+            aiResult = "AI set \"" + look.name + "\": " + change;
+            aiValues = look.values.clone();
+            aiName = look.name;
+            DebugLog.log("AI look applied: " + look.name + " -> " + java.util.Arrays.toString(look.values)
+                    + " (" + change + ")");
+            if (!aiAuto) toast(aiResult);
+            rampTo(look.values);
+        } else {
+            aiFailures++;
+            aiResult = "AI failed: " + error;
+            if (!aiAuto) toast(error);
+            if (aiAuto && aiFailures >= AI_LIVE_MAX_ERRORS) {
+                stopAiLive("AI live stopped after " + AI_LIVE_MAX_ERRORS + " errors in a row. " + error);
+                return;
+            }
+        }
+        refreshNotification();
+    }
+
+    // Slide to a new look over about a second instead of jumping, so live updates aren't jarring.
+    private int[] rampFrom, rampTarget;
+    private int rampStep;
+    private static final int RAMP_STEPS = 10;
+    private final Runnable rampTick = new Runnable() {
+        @Override public void run() {
+            rampStep++;
+            int[] now = new int[rampTarget.length];
+            for (int i = 0; i < now.length; i++) {
+                now[i] = rampFrom[i] + Math.round((rampTarget[i] - rampFrom[i]) * (rampStep / (float) RAMP_STEPS));
+            }
+            Prefs.applyValues(FilterService.this, now);
+            if (rampStep < RAMP_STEPS) main.postDelayed(this, 100); else refreshNotification();
+        }
+    };
+
+    private void rampTo(int[] target) {
+        main.removeCallbacks(rampTick);
+        rampFrom = Prefs.progress.clone();
+        rampTarget = target.clone();
+        rampStep = 0;
+        main.post(rampTick);
     }
 
     /** The overlay's surface is ready (or resized); (re)connect the capture to it. */
@@ -439,6 +535,9 @@ public class FilterService extends Service {
         GlRenderer.shotSink = null;
         GlRenderer.aiSink = null;
         aiBusy = false;
+        aiLive = false; // live mode is always off when the filter starts and stops
+        main.removeCallbacks(liveTick);
+        main.removeCallbacks(rampTick);
         instance = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();

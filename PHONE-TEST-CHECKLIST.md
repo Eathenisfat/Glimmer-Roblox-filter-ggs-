@@ -37,7 +37,7 @@ After a failure: Help > **Send bug report**.
 - [ ] "Profile >" jumps to the next profile (or says there are none).
 - [ ] The notification is tall: check all three rows and Clip/Screenshot/Stop fit on your phone.
 - [ ] Clip, Screenshot and Stop still work from the notification.
-- [ ] The button text is readable in light and dark phone modes.
+- [ ] The button text is readable on a light, a dark AND a grey notification background (the buttons now have their own dark background with white text).
 
 ## Theme (new)
 - [ ] Appearance > Light: the whole app, dialogs, My clips and the session graphs are readable (no white text on white).
@@ -58,6 +58,12 @@ Needs your own API key for Gemini, ChatGPT or Claude, or Ollama running on a com
 - [ ] Ollama: with the address of your computer (not localhost) and a vision model such as llava, the test works; a wrong address gives a clear message.
 - [ ] In Roblox, expand the notification and tap "AI look". The title shows "AI is looking..." then "AI is thinking...", then the look changes and the title shows "AI - <name>".
 - [ ] "Shiny, reflective ground" gives a punchier, glossier look. "Horror" gives darker shadows and lower brightness.
+- [ ] After the AI answers, the line under the notification title says what it did, e.g. `AI set "Wet floor": Contrast +12, Glow +20`, or why it failed. The title says "Filter: AI - <name>".
+- [ ] The look changes smoothly over about a second (not a hard jump).
+- [ ] **AI live** (notification, bottom row): tap it; the button says "AI live: on" and a toast warns about requests. The look updates every N seconds while you play (set N in AI look setup). Tap again to turn it off.
+- [ ] Live mode turns itself off after 3 errors in a row (try it with the internet off) and says so.
+- [ ] Live mode is off again after you stop and restart the filter.
+- [ ] If something fails, Help > Send bug report includes the AI steps (service, HTTP code, what the AI set) but never your key.
 - [ ] The AI look is saved to the active game profile, and you can still tweak the sliders afterwards.
 - [ ] Tapping twice quickly or with no internet gives a clear message, not a crash.
 - [ ] Without a key, the notification button says AI look needs your own API key.

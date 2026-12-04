@@ -60,6 +60,26 @@ public class AiLookTest {
         assertTrue(AiLook.prompt(AiLook.CUSTOM, "y".repeat(1000)).length() < 3000);
     }
 
+    @Test public void livePromptMentionsTheCurrentLookOnlyWhenGiven() {
+        String once = AiLook.prompt(0, "");
+        String live = AiLook.prompt(0, "", new int[]{1, 2, 3, 4, 5, 6, 7, 8, 9});
+        assertTrue(!once.contains("currently"));
+        assertTrue(live.contains("currently [1, 2, 3, 4, 5, 6, 7, 8, 9]"));
+        assertTrue(live.contains("exactly 9 numbers"));
+    }
+
+    @Test public void describesWhatChanged() {
+        int[] before = {0, 50, 50, 50, 0, 0, 50, 50, 50};
+        int[] after = {0, 62, 50, 49, 20, 0, 50, 38, 50};
+        assertEquals("Contrast +12, Glow +20, Shadows -12", AiLook.describeChange(before, after));
+        assertEquals("no visible change", AiLook.describeChange(before, before.clone()));
+    }
+
+    @Test public void liveIntervalsLineUp() {
+        assertEquals(AiLook.LIVE_SECS.length, AiLook.LIVE_NAMES.length);
+        for (int s : AiLook.LIVE_SECS) assertTrue(s >= 10); // never faster than every 10 seconds
+    }
+
     @Test public void styleListsLineUp() {
         assertEquals(AiLook.CUSTOM + 1, AiLook.STYLE_NAMES.length);
     }

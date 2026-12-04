@@ -34,8 +34,20 @@ final class AiLook {
         Look(String name, int[] values) { this.name = name; this.values = values; }
     }
 
-    /** What to ask Gemini. {@code styleIndex} picks a mood; {@code custom} is used for the last one. */
+    /** How often live mode sends a new picture. */
+    static final int[] LIVE_SECS = {10, 20, 30, 60};
+    static final String[] LIVE_NAMES = {"every 10 seconds", "every 20 seconds", "every 30 seconds", "every minute"};
+
+    /** One-off look: no knowledge of the current sliders. */
     static String prompt(int styleIndex, String custom) {
+        return prompt(styleIndex, custom, null);
+    }
+
+    /**
+     * What to ask the AI. {@code styleIndex} picks a mood; {@code custom} is used for the last one.
+     * @param current the sliders as they are now (live mode), so updates stay steady; may be null
+     */
+    static String prompt(int styleIndex, String custom, int[] current) {
         String mood;
         if (styleIndex == CUSTOM || styleIndex < 0 || styleIndex >= CUSTOM) {
             mood = custom == null || custom.trim().isEmpty() ? "Make it look good." : custom.trim();
@@ -59,6 +71,9 @@ final class AiLook {
                 + "The player wants: " + mood + "\n"
                 + "Look at what is really in the picture (indoors or outdoors, bright or dark, the ground "
                 + "and surfaces) and choose values that fit it. Keep the game playable and readable. "
+                + (current == null ? "" : "The sliders are currently " + java.util.Arrays.toString(current)
+                        + " (same order). Change them only as much as the scene needs, so the look stays "
+                        + "steady from one update to the next. ")
                 + "Answer with only JSON like {\"name\":\"short look name\",\"values\":[0,50,50,50,0,0,50,50,50]} "
                 + "with exactly 9 numbers.";
     }
@@ -86,6 +101,18 @@ final class AiLook {
             if (!s.isEmpty()) name = s.length() > 24 ? s.substring(0, 24).trim() : s;
         }
         return new Look(name, clamp(v));
+    }
+
+    /** "Contrast +12, Glow -8" for the sliders that moved by 2 or more, or "no visible change". */
+    static String describeChange(int[] before, int[] after) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(before.length, after.length); i++) {
+            int d = after[i] - before[i];
+            if (Math.abs(d) < 2) continue;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(Presets.NAMES[i]).append(' ').append(d > 0 ? "+" : "").append(d);
+        }
+        return sb.length() == 0 ? "no visible change" : sb.toString();
     }
 
     /** Keeps every slider inside a sensible range so a odd answer can't make the game unreadable. */

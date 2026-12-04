@@ -63,6 +63,8 @@ final class Prefs {
     /** Address of your Ollama computer, e.g. 192.168.1.5:11434. */
     static volatile String aiUrl = "";
     static volatile int aiStyle = 0;
+    /** Index into AiLook.LIVE_SECS: how often live mode sends a new picture. */
+    static volatile int aiLiveIdx = 2;
     static volatile String aiCustom = "";
     /** The player has read the notice that a picture is sent to the chosen service when they tap. */
     static volatile boolean aiConsent = false;
@@ -106,6 +108,7 @@ final class Prefs {
         }
         aiUrl = s.getString("aiUrl", "");
         aiStyle = Math.max(0, Math.min(AiLook.CUSTOM, s.getInt("aiStyle", 0)));
+        aiLiveIdx = Math.max(0, Math.min(AiLook.LIVE_SECS.length - 1, s.getInt("aiLiveIdx", 2)));
         aiCustom = s.getString("aiCustom", "");
         aiConsent = s.getBoolean("aiConsent", false);
         hudPos = Math.max(0, Math.min(3, s.getInt("hudPos", 1)));
@@ -374,7 +377,7 @@ final class Prefs {
      * @param models  one per service; blank entries fall back to the default model
      */
     static void setAi(Context c, int provider, String[] newKeys, String[] models, String url,
-            int style, String custom) {
+            int style, String custom, int liveIdx) {
         aiProvider = Math.max(0, Math.min(AiApi.NAMES.length - 1, provider));
         SharedPreferences.Editor e = sp(c).edit();
         for (int i = 0; i < aiKeys.length; i++) {
@@ -388,7 +391,8 @@ final class Prefs {
         aiUrl = url == null ? "" : url.trim();
         aiStyle = Math.max(0, Math.min(AiLook.CUSTOM, style));
         aiCustom = custom == null ? "" : custom.trim();
-        e.putInt("aiProvider", aiProvider).putString("aiUrl", aiUrl).putInt("aiStyle", aiStyle)
+        aiLiveIdx = Math.max(0, Math.min(AiLook.LIVE_SECS.length - 1, liveIdx));
+        e.putInt("aiLiveIdx", aiLiveIdx).putInt("aiProvider", aiProvider).putString("aiUrl", aiUrl).putInt("aiStyle", aiStyle)
                 .putString("aiCustom", aiCustom).apply();
     }
 
