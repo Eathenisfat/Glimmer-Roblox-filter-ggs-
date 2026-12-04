@@ -177,6 +177,11 @@ public class FilterAccessibilityService extends AccessibilityService {
         });
     }
 
+    /** Draw one frame now so a picture requested by Claude can be read. */
+    void requestGrab() {
+        main.post(() -> { if (glView != null) glView.requestRender(); });
+    }
+
     /** Grab one unfiltered frame for the AI look. */
     void requestAi() {
         main.post(() -> {

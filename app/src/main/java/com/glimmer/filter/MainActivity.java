@@ -40,6 +40,11 @@ public class MainActivity extends Activity {
     private Button profileBtn, manageBtn;
     private TextView updateBanner;
     private TextView aiStatus;
+    private final SeekBar[] fxBars = new SeekBar[Effects.COUNT];
+    private final TextView[] fxVals = new TextView[Effects.COUNT];
+    private TextView mcpInfo;
+    private CheckBox mcpAllow;
+    private LinearLayout mcpBox;
     private String updatePage;
 
     @Override
@@ -383,6 +388,125 @@ public class MainActivity extends Activity {
                 + "The last " + Sessions.KEEP + " are kept. Sessions under 20 seconds are skipped.",
                 12, Theme.small, false));
 
+        adv.addView(text("Extra effects", 18, Theme.title, true));
+        adv.addView(text("More controls than the sliders above: a fake shiny reflection on the ground, shadow and "
+                + "highlight tints, gamma, glow size, haze, film grain and a color fringe. They only change the "
+                + "picture on your screen. Glimmer never modifies, hooks or injects into Roblox. Claude can set "
+                + "these too (see Claude connection).", 12, Theme.small, false));
+        for (int i = 0; i < Effects.COUNT; i++) {
+            final int idx = i;
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(text(Effects.NAMES[i], 14, Theme.body, false), new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView val = text("", 14, Theme.title, true);
+            val.setMinWidth(dp(44));
+            val.setGravity(Gravity.END);
+            head.addView(val);
+            adv.addView(head);
+            adv.addView(text(Effects.HELP[i], 11, Theme.small, false));
+            SeekBar bar = new SeekBar(this);
+            bar.setMax(100);
+            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                    fxVals[idx].setText(String.valueOf(p));
+                    if (!fromUser) return;
+                    Prefs.setFxOne(MainActivity.this, idx, p);
+                    preview.requestRender();
+                    int kept = Prefs.fxProgress[idx];   // some effects have a safe range
+                    if (kept != p) s.setProgress(kept);
+                }
+                @Override public void onStartTrackingTouch(SeekBar s) {}
+                @Override public void onStopTrackingTouch(SeekBar s) {}
+            });
+            fxBars[i] = bar;
+            fxVals[i] = val;
+            adv.addView(bar);
+        }
+        Button fxReset = button("Turn all extra effects off");
+        fxReset.setAllCaps(false);
+        fxReset.setOnClickListener(v -> {
+            Prefs.setFx(this, Effects.DEFAULT);
+            syncFx();
+            preview.requestRender();
+        });
+        adv.addView(fxReset);
+        syncFx();
+
+        adv.addView(text("Claude connection (uses your Claude subscription)", 18, Theme.title, true));
+        adv.addView(text("Lets Claude (the chat app or website, Claude Code, or Claude Desktop) look at your game and "
+                + "change Glimmer's filter and extra effects, using your normal Claude subscription: no API key. It "
+                + "works the other way round from AI look: you chat with Claude, and Claude uses Glimmer's tools. "
+                + "It can only look at the picture and change Glimmer's own settings. It cannot control the game, "
+                + "stop the filter, or touch your files, and Glimmer never modifies Roblox.", 12, Theme.small, false));
+        mcpAllow = new CheckBox(this);
+        mcpAllow.setText("Allow Claude to connect (off by default)");
+        mcpAllow.setTextColor(Theme.body);
+        mcpAllow.setChecked(Prefs.mcpAllowed);
+        mcpAllow.setOnCheckedChangeListener((cb, on) -> {
+            if (on == Prefs.mcpAllowed) return;
+            if (on) {
+                mcpNotice(() -> { Prefs.setMcpAllowed(this, true); refreshMcp(); },
+                        () -> mcpAllow.setChecked(false));
+            } else {
+                Prefs.setMcpAllowed(this, false);
+                refreshMcp();
+            }
+        });
+        adv.addView(mcpAllow);
+        mcpBox = new LinearLayout(this);
+        mcpBox.setOrientation(LinearLayout.VERTICAL);
+        mcpInfo = text("", 12, Theme.body, false);
+        mcpBox.addView(mcpInfo);
+        LinearLayout mcpRow1 = new LinearLayout(this);
+        mcpRow1.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyToken = button("Copy token");
+        copyToken.setAllCaps(false);
+        copyToken.setOnClickListener(v -> {
+            copyText("Glimmer token", Prefs.ensureMcpToken(this));
+            Toast.makeText(this, "Token copied. Keep it private.", Toast.LENGTH_SHORT).show();
+        });
+        Button newToken = button("New token");
+        newToken.setAllCaps(false);
+        newToken.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setMessage("Make a new token? The old one stops working, so Claude needs the new one.")
+                .setPositiveButton("New token", (d, w) -> { Prefs.regenerateMcpToken(this); refreshMcp(); })
+                .setNegativeButton("Cancel", null)
+                .show());
+        Button port = button("Port");
+        port.setAllCaps(false);
+        port.setOnClickListener(v -> askPort());
+        mcpRow1.addView(copyToken, new LinearLayout.LayoutParams(0, -2, 1f));
+        mcpRow1.addView(newToken, new LinearLayout.LayoutParams(0, -2, 1f));
+        mcpRow1.addView(port, new LinearLayout.LayoutParams(0, -2, 1f));
+        mcpBox.addView(mcpRow1);
+        LinearLayout mcpRow2 = new LinearLayout(this);
+        mcpRow2.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyCmd = button("Copy Claude Code command");
+        copyCmd.setAllCaps(false);
+        copyCmd.setOnClickListener(v -> {
+            copyText("Claude Code command", claudeCodeCommand());
+            Toast.makeText(this, "Copied. It includes your token, so don't share it.", Toast.LENGTH_LONG).show();
+        });
+        Button copyLive = button("Copy live prompt");
+        copyLive.setAllCaps(false);
+        copyLive.setOnClickListener(v -> {
+            copyText("Glimmer live prompt", livePrompt());
+            Toast.makeText(this, "Copied. Paste it into Claude (you can edit the mood).", Toast.LENGTH_LONG).show();
+        });
+        mcpRow2.addView(copyCmd, new LinearLayout.LayoutParams(0, -2, 1f));
+        mcpRow2.addView(copyLive, new LinearLayout.LayoutParams(0, -2, 1f));
+        mcpBox.addView(mcpRow2);
+        Button mcpGuide = button("How to connect Claude");
+        mcpGuide.setAllCaps(false);
+        mcpGuide.setOnClickListener(v -> showMcpGuide());
+        mcpBox.addView(mcpGuide);
+        mcpBox.addView(text("To use it: start the filter, then tap \"Claude: off\" in the Glimmer notification to "
+                + "turn the connection on. It is always off when the filter starts or stops. Claude only sees "
+                + "your game picture when it asks for it.", 12, Theme.small, false));
+        adv.addView(mcpBox);
+        refreshMcp();
+
         adv.addView(text("AI look (needs your own API key)", 18, Theme.title, true));
         TextView aiNeed = text("You need your OWN key to use this. It does nothing without one. "
                 + "Works with Gemini (Google), ChatGPT (OpenAI), Claude (Anthropic), or Ollama on your own "
@@ -508,6 +632,145 @@ public class MainActivity extends Activity {
         }
     }
 
+
+
+    // ---- Extra effects ----
+
+    private void syncFx() {
+        for (int i = 0; i < Effects.COUNT; i++) {
+            if (fxBars[i] == null) continue;
+            fxBars[i].setProgress(Prefs.fxProgress[i]);
+            fxVals[i].setText(String.valueOf(Prefs.fxProgress[i]));
+        }
+    }
+
+    // ---- Claude connection (MCP) ----
+
+    /** IPv4 addresses of this phone on the local network, e.g. 192.168.1.23. */
+    private static java.util.List<String> localAddresses() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (java.net.InetAddress a : java.util.Collections.list(ni.getInetAddresses())) {
+                    if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) out.add(a.getHostAddress());
+                }
+            }
+        } catch (java.net.SocketException ignored) {
+        }
+        return out;
+    }
+
+    private String phoneAddress() {
+        java.util.List<String> ips = localAddresses();
+        return ips.isEmpty() ? "PHONE_IP" : ips.get(0);
+    }
+
+    private String claudeCodeCommand() {
+        return "claude mcp add --transport http glimmer http://" + phoneAddress() + ":" + Prefs.mcpPort
+                + "/mcp --header \"Authorization: Bearer " + Prefs.ensureMcpToken(this) + "\"";
+    }
+
+    private String livePrompt() {
+        String mood = Prefs.aiStyle == AiLook.CUSTOM
+                ? (Prefs.aiCustom.isEmpty() ? "[describe the mood you want]" : Prefs.aiCustom)
+                : AiLook.STYLE_NAMES[Prefs.aiStyle].toLowerCase(java.util.Locale.US);
+        return "Use the glimmer tools to make my Roblox game look like this: " + mood + ".\n"
+                + "First call glimmer_controls and glimmer_get_frame. Then follow along live: call "
+                + "glimmer_wait_for_change (timeout_seconds 20). Each time the scene changes, look at the new "
+                + "picture and adjust with glimmer_set_look and glimmer_set_effects, only as much as the scene needs, "
+                + "so the look stays steady. Every few updates, check your work with glimmer_get_frame (filtered=true). "
+                + "Keep going until I say stop. Don't ask me to do anything in the game: Glimmer only changes the picture.";
+    }
+
+    private void refreshMcp() {
+        if (mcpBox == null) return;
+        mcpBox.setVisibility(Prefs.mcpAllowed ? View.VISIBLE : View.GONE);
+        if (mcpAllow != null && mcpAllow.isChecked() != Prefs.mcpAllowed) mcpAllow.setChecked(Prefs.mcpAllowed);
+        if (!Prefs.mcpAllowed) return;
+        String token = Prefs.ensureMcpToken(this);
+        java.util.List<String> ips = localAddresses();
+        mcpInfo.setText("Phone address on this Wi-Fi: "
+                + (ips.isEmpty() ? "not on Wi-Fi" : "http://" + ips.get(0) + ":" + Prefs.mcpPort + "/mcp")
+                + "\nToken: " + token.substring(0, 4) + "\u2026" + token.substring(token.length() - 4)
+                + "  (Copy token to see all of it)");
+    }
+
+    /** First time: say clearly what Claude gets to see and do. */
+    private void mcpNotice(Runnable agreed, Runnable declined) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Before you allow this")
+                .setMessage("When the connection is on (you turn it on in the notification) and you chat with Claude, "
+                        + "Claude can ask Glimmer for a picture of your Roblox game and change Glimmer's filter "
+                        + "settings. The pictures go to Claude through your own Claude account.\n\n"
+                        + "Claude cannot control the game, stop the filter, use your files or other apps. Only a "
+                        + "program that has your secret token can connect, and anyone who gets the token while the "
+                        + "connection is on could see your game and change the filter, so keep it private. On your Wi-Fi the "
+                        + "token travels without encryption (plain HTTP), so only use this on a network you trust, "
+                        + "like your home Wi-Fi, never public Wi-Fi. The connection turns itself off whenever the "
+                        + "filter starts or stops.")
+                .setPositiveButton("I understand", (d, w) -> agreed.run())
+                .setNegativeButton("Cancel", (d, w) -> declined.run())
+                .setOnCancelListener(d -> declined.run())
+                .show();
+    }
+
+    private void askPort() {
+        final android.widget.EditText in = new android.widget.EditText(this);
+        in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        in.setText(String.valueOf(Prefs.mcpPort));
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(in, new LinearLayout.LayoutParams(-1, -2));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Port (1024-65535)")
+                .setMessage("Only change this if another app uses it. Takes effect the next time you turn the connection on.")
+                .setView(wrap)
+                .setPositiveButton("Save", (d, w) -> {
+                    try {
+                        Prefs.setMcpPort(this, Integer.parseInt(in.getText().toString().trim()));
+                    } catch (NumberFormatException e) {
+                        Toast.makeText(this, "That isn't a number.", Toast.LENGTH_SHORT).show();
+                    }
+                    refreshMcp();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showMcpGuide() {
+        String ip = phoneAddress();
+        TextView t = new TextView(this);
+        t.setText("First: start the filter, then tap \"Claude: off\" in the Glimmer notification (it becomes "
+                + "\"Claude: on\"). Your phone and computer must be on the same Wi-Fi for the first way.\n\n"
+                + "1) Claude Code on your computer (same Wi-Fi)\n"
+                + "Tap \"Copy Claude Code command\", paste it in a terminal once, then ask Claude Code to use the "
+                + "glimmer tools. Claude Code is a light program (the AI itself runs in the cloud).\n\n"
+                + "2) Claude Desktop\n"
+                + "Its remote connectors are reached from Anthropic's cloud, so use way 3, or a small bridge such as "
+                + "\"npx mcp-remote http://" + ip + ":" + Prefs.mcpPort + "/mcp --header Authorization:Bearer\u00A0YOURTOKEN\" "
+                + "in Claude Desktop's config. I haven't tested that.\n\n"
+                + "3) Claude app or website (works from anywhere)\n"
+                + "Anthropic's servers must reach your phone, so you need a public HTTPS address. Run a tunnel, for "
+                + "example Cloudflare Tunnel, on any computer on your Wi-Fi (it uses very little CPU): "
+                + "cloudflared tunnel --url http://" + ip + ":" + Prefs.mcpPort + "\n"
+                + "Then in Claude: Settings > Connectors > Add custom connector, address = the https address + /mcp, "
+                + "and add the header Authorization: Bearer YOURTOKEN. Needs a paid Claude plan. Make a New token "
+                + "afterwards if you shared the address.\n\n"
+                + "To follow the game live, tap \"Copy live prompt\" and paste it into Claude. Claude then keeps "
+                + "calling the wait tool and adjusting the look as you play.\n\n"
+                + "Limits: Claude only acts while a chat is working, long chats can fill up, and I couldn't test "
+                + "this on a real phone. See CLAUDE-CONNECTION.md in the repository for more.");
+        t.setTextColor(Theme.body);
+        t.setPadding(dp(20), dp(8), dp(20), dp(8));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(t);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("How to connect Claude")
+                .setView(sv)
+                .setPositiveButton("Close", null)
+                .show();
+    }
 
     // ---- AI look ----
 
@@ -736,6 +999,8 @@ public class MainActivity extends Activity {
     /** Sliders, profile button and the stats checkbox all follow the stored settings. */
     private void syncAll() {
         syncBars();
+        syncFx();
+        refreshMcp();
         refreshProfile();
         if (hudCheck != null && hudCheck.isChecked() != Prefs.hud) hudCheck.setChecked(Prefs.hud);
     }

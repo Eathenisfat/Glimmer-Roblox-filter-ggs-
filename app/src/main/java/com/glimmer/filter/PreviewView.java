@@ -30,6 +30,7 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
     private final FloatBuffer quad;
     private int program, aPos, aTex, uMat, uTexel, uTex;
     private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright, uShadow, uHigh;
+    private int[] fxLoc;
     private int texture;
     private int width = 1, height = 1;
 
@@ -49,11 +50,7 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         String frag = GlRenderer.FRAG
                 .replace("#extension GL_OES_EGL_image_external : require\n", "")
                 .replace("samplerExternalOES", "sampler2D");
-        String vert =
-                "attribute vec2 aPos; attribute vec2 aTex; uniform mat4 uMat;\n"
-              + "varying vec2 vTex; varying vec2 vUV;\n"
-              + "void main(){ gl_Position = vec4(aPos,0.0,1.0);"
-              + " vTex = (uMat * vec4(aTex,0.0,1.0)).xy; vUV = aTex; }\n";
+        String vert = GlRenderer.VERT;
         program = GlRenderer.link(GlRenderer.compile(GLES20.GL_VERTEX_SHADER, vert),
                 GlRenderer.compile(GLES20.GL_FRAGMENT_SHADER, frag));
         aPos = GLES20.glGetAttribLocation(program, "aPos");
@@ -70,6 +67,7 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         uBright = GLES20.glGetUniformLocation(program, "uBright");
         uShadow = GLES20.glGetUniformLocation(program, "uShadow");
         uHigh = GLES20.glGetUniformLocation(program, "uHigh");
+        fxLoc = GlRenderer.locateFx(program);
 
         int[] t = new int[1];
         GLES20.glGenTextures(1, t, 0);
@@ -129,6 +127,7 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         GLES20.glUniform1f(uBright, v[6]);
         GLES20.glUniform1f(uShadow, v[7]);
         GLES20.glUniform1f(uHigh, v[8]);
+        GlRenderer.setFx(fxLoc, Prefs.fxValues, 0f);
         quad.position(0);
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
         GLES20.glEnableVertexAttribArray(aPos);

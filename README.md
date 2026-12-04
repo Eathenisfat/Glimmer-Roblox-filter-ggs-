@@ -4,7 +4,7 @@ A picture filter for Roblox on Android made by claude. Glimmer makes the game lo
 
 It only changes what you see on your screen. It never touches the game itself, so it is **not a mod or an exploit** and doesn't fake your device type. Because it works on the finished picture, it can't add real shadows or reflections.
 
-> **Status: test version (v0.3.2).** It hasn't been tested on a phone yet, so expect bugs.
+> **Status: test version (v0.4.0).** It hasn't been tested on a phone yet, so expect bugs.
 
 ## What you need
 
@@ -53,13 +53,16 @@ A guide opens the first time you launch the app. In short:
 **After you play**
 - FPS, ping and temperature graphs for your last 10 sessions
 - **AI look (optional, you need your own API key):** tap "AI look" in the notification and an AI looks at one picture of your game and sets Glimmer's sliders for a mood you chose (shiny ground, darker horror, ...). Works with **Gemini (Google), ChatGPT (OpenAI), Claude (Anthropic)** using your own key, or **Ollama** on your own computer (no key, but you give its address). Turn on **AI live** in the notification and it keeps updating the look as the scene changes (each update is one request, so it can cost money or use up a quota). It only sets Glimmer's sliders; it never controls the game. Nothing is sent until you tap, or until you turn live mode on. See the privacy notes below.
+- **Extra effects:** ground gloss (a fake mirrored reflection below a horizon line), shadow and highlight tints, gamma, glow size, haze, film grain and a color fringe. They only change the picture on your screen; Glimmer never modifies, hooks or injects into Roblox.
+- **Claude connection (optional, uses your Claude subscription, no API key):** let Claude look at your game and change the filter and extra effects through MCP, including a "live" loop that follows the scene. Off by default and always off when the filter starts. See [CLAUDE-CONNECTION.md](CLAUDE-CONNECTION.md).
 - Update check: tells you when a newer Glimmer is on GitHub (about once a day, can be turned off)
 
 ## Privacy
 
 - Glimmer only captures the Roblox window, never other apps or your notifications.
 - Clips, screenshots, sessions and the debug log stay on your phone.
-- **AI look is the one exception:** when you tap it, one picture of Roblox (no filter, never your other apps or notifications) and a short instruction go to the service you picked (Gemini, ChatGPT or Claude, with your own key; or your own Ollama computer over plain HTTP on your network). Nothing is sent before you tap (or turn on AI live, which sends a picture every 10 to 60 seconds, your choice). Keys are stored only on your phone and never put in the debug log or bug reports. The service's own terms apply and your key may be billed. A ChatGPT or Claude *chat subscription* is not an API key; you need a key from the developer site (Gemini: aistudio.google.com/apikey, OpenAI: platform.openai.com/api-keys, Anthropic: console.anthropic.com).
+- **Claude connection** (only if you allow it and turn it on in the notification): Claude can ask for pictures of your Roblox game and change Glimmer's settings, through your own Claude account. It needs your secret token; keep it private.
+- **AI look is the other exception:** when you tap it, one picture of Roblox (no filter, never your other apps or notifications) and a short instruction go to the service you picked (Gemini, ChatGPT or Claude, with your own key; or your own Ollama computer over plain HTTP on your network). Nothing is sent before you tap (or turn on AI live, which sends a picture every 10 to 60 seconds, your choice). Keys are stored only on your phone and never put in the debug log or bug reports. The service's own terms apply and your key may be billed. A ChatGPT or Claude *chat subscription* is not an API key; you need a key from the developer site (Gemini: aistudio.google.com/apikey, OpenAI: platform.openai.com/api-keys, Anthropic: console.anthropic.com).
 - The only network use is the ping check, which times a connection to roblox.com.
 
 ## Problems?
@@ -84,6 +87,6 @@ The APK ends up in `app/build/outputs/apk/debug/`. The source is in `app/src/mai
 ### Tests
 
 - Unit tests (presets, profiles, smart saver, update check, battery drain): `ANDROID_HOME=/path/to/android-sdk gradle --no-daemon testDebugUnitTest`
-- Shader check, no phone needed: `node tools/shader-check/check.js`. It compiles the filter shader in a browser (WebGL) and draws every preset on a test picture (`tools/shader-check/out/presets.png`). Needs Node and Playwright with Chromium. It can't catch problems that only show on a phone's GPU.
+- Shader check, no phone needed: `node tools/shader-check/check.js`. It compiles the filter shader in a browser (WebGL) and draws every preset and the extra effects on a test picture, and checks that "everything off" changes nothing and that ground gloss only touches the ground (`tools/shader-check/out/presets.png`). Needs Node and Playwright with Chromium. It can't catch problems that only show on a phone's GPU.
 
 The repo includes a debug signing key (`app/glimmer-debug.keystore`, the standard `android` password) so every build installs over the last one. It's only for test builds, not for a store release.
