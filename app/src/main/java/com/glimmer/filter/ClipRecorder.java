@@ -26,7 +26,7 @@ import java.util.ArrayList;
  */
 final class ClipRecorder {
 
-    interface Result { void done(String message); }
+    interface Result { void done(boolean saved, String message); }
 
     static volatile ClipRecorder current;
 
@@ -42,13 +42,22 @@ final class ClipRecorder {
     /** The encoder's input surface; the renderer draws into it. Null while unavailable. */
     volatile Surface videoSurface;
     volatile int encW, encH;
+    /** Frames per second written to clips (the renderer skips frames above this). */
+    final int fps = Prefs.CLIP_FPS[Prefs.clipFpsIdx];
+    private final int maxSide = Prefs.CLIP_RES_MAX[Prefs.clipRes];
     volatile boolean hasAudio;
 
     private final Object lock = new Object();
     private final ArrayList<Sample> video = new ArrayList<>();
     private final ArrayList<Sample> audio = new ArrayList<>();
     private volatile MediaFormat videoFormat, audioFormat;
-    private final long windowUs;
+    private volatile long windowUs;
+    /** Bytes of video kept in memory right now, and the most we allow (so big clips can't crash the app). */
+    private long videoBytes;
+    private final long maxVideoBytes = Runtime.getRuntime().maxMemory() * 2 / 5;
+    private boolean warnedMemory;
+    /** Last time (same clock as timestamps) Roblox's sound was not completely silent. */
+    private volatile long lastSoundUs = -1;
     private volatile boolean running = true;
 
     private MediaCodec venc;
@@ -59,6 +68,11 @@ final class ClipRecorder {
     private Thread aThread;
 
     ClipRecorder(int seconds) {
+        setSeconds(seconds);
+    }
+
+    /** Change how much footage is kept (when you move the clip length slider while playing). */
+    void setSeconds(int seconds) {
         windowUs = (seconds + 3) * 1_000_000L;
     }
 
@@ -82,20 +96,25 @@ final class ClipRecorder {
                 .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
                 .build();
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        rec = new AudioRecord.Builder()
-                .setAudioPlaybackCaptureConfig(cfg)
-                .setAudioFormat(af)
-                .setBufferSizeInBytes(Math.max(min, 4096) * 4)
-                .build();
+        try {
+            rec = new AudioRecord.Builder()
+                    .setAudioPlaybackCaptureConfig(cfg)
+                    .setAudioFormat(af)
+                    .setBufferSizeInBytes(Math.max(min, 4096) * 4)
+                    .build();
 
-        MediaFormat f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2);
-        f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-        f.setInteger(MediaFormat.KEY_BIT_RATE, 128_000);
-        f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
-        aenc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
-        aenc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        aenc.start();
-        rec.startRecording();
+            MediaFormat f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2);
+            f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, 128_000);
+            f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
+            aenc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+            aenc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            aenc.start();
+            rec.startRecording();
+        } catch (Exception e) {
+            releaseAudio(); // don't leave a half-started recorder behind
+            throw e;
+        }
         hasAudio = true;
 
         aThread = new Thread(this::audioLoop, "glimmer-audio");
@@ -107,23 +126,63 @@ final class ClipRecorder {
         MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
         long frames = 0;
         long anchorUs = -1;
+        long lastPts = -1;
+        double avgErr = 0;
         try {
             while (running) {
                 int n = rec.read(buf, 0, buf.length);
+                if (!running) break;
                 if (n <= 0) { Thread.sleep(5); continue; }
-                if (anchorUs < 0) anchorUs = System.nanoTime() / 1000 - (long) (n / 4) * 1_000_000L / RATE;
+                // When this chunk started, by the same clock the video uses.
+                long realUs = System.nanoTime() / 1000 - (long) (n / 4) * 1_000_000L / RATE;
+                if (anchorUs < 0) anchorUs = realUs;
+                long pts = anchorUs + frames * 1_000_000L / RATE;
+                // The sound card's clock and the phone's clock drift apart slowly. Track the
+                // average difference (so a single late read from a busy phone doesn't count) and
+                // nudge the sound back once it has steadily slid more than 50 ms.
+                avgErr = avgErr * 0.98 + (realUs - pts) * 0.02;
+                if (Math.abs(avgErr) > 50_000) {
+                    anchorUs += (long) avgErr;
+                    pts += (long) avgErr;
+                    avgErr = 0;
+                }
+                if (pts <= lastPts) pts = lastPts + 1;
+                if (!silent(buf, n)) lastSoundUs = pts;
+                frames += n / 4; // count the chunk even if it's dropped, so later sound stays in place
                 int in = aenc.dequeueInputBuffer(10_000);
                 if (in >= 0) {
                     ByteBuffer ib = aenc.getInputBuffer(in);
                     ib.clear();
                     ib.put(buf, 0, n);
-                    aenc.queueInputBuffer(in, 0, n, anchorUs + frames * 1_000_000L / RATE, 0);
-                    frames += n / 4;
+                    aenc.queueInputBuffer(in, 0, n, pts, 0);
+                    lastPts = pts;
                 }
                 drainAudio(bi);
             }
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
+            if (running) DebugLog.log("Clip audio stopped: " + e);
             hasAudio = false;
+        } finally {
+            // This thread owns the recorder and encoder, so it is the one that frees them.
+            releaseAudio();
+        }
+    }
+
+    private static boolean silent(byte[] b, int n) {
+        for (int i = 0; i < n; i++) if (b[i] != 0) return false;
+        return true;
+    }
+
+    private synchronized void releaseAudio() {
+        if (rec != null) {
+            try { rec.stop(); } catch (RuntimeException ignored) {}
+            rec.release();
+            rec = null;
+        }
+        if (aenc != null) {
+            try { aenc.stop(); } catch (RuntimeException ignored) {}
+            aenc.release();
+            aenc = null;
         }
     }
 
@@ -156,7 +215,7 @@ final class ClipRecorder {
     /** Called on the GL thread when the overlay size is known or changes. */
     synchronized void onSize(int srcW, int srcH) {
         if (!running) return;
-        float scale = Math.min(1f, 1280f / Math.max(srcW, srcH));
+        float scale = Math.min(1f, (float) maxSide / Math.max(srcW, srcH));
         int w = ((int) (srcW * scale)) & ~1;
         int h = ((int) (srcH * scale)) & ~1;
         if (venc != null && w == encW && h == encH) return;
@@ -164,8 +223,11 @@ final class ClipRecorder {
         try {
             MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            f.setInteger(MediaFormat.KEY_BIT_RATE, 5_000_000);
-            f.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
+            // Bigger and smoother clips need more data per second to stay sharp.
+            boolean big = maxSide > 1280;
+            int rate = big ? (fps > 30 ? 8_000_000 : 6_000_000) : (fps > 30 ? 5_000_000 : 3_500_000);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, rate);
+            f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
             MediaCodec c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -174,11 +236,12 @@ final class ClipRecorder {
             venc = c;
             encW = w;
             encH = h;
-            synchronized (lock) { video.clear(); }
+            synchronized (lock) { video.clear(); videoBytes = 0; }
             vThread = new Thread(() -> videoLoop(c), "glimmer-video");
             vThread.start();
             videoSurface = vInput;
         } catch (Exception e) {
+            DebugLog.log("Clip video encoder failed (" + w + "x" + h + "): " + e);
             fail();
         }
     }
@@ -202,6 +265,11 @@ final class ClipRecorder {
                     c.releaseOutputBuffer(o, false);
                 }
             }
+        } catch (OutOfMemoryError e) {
+            // Out of memory: drop the saved footage instead of crashing the whole app.
+            synchronized (lock) { video.clear(); videoBytes = 0; }
+            DebugLog.log("Clip buffer ran out of memory and was cleared");
+            fail();
         } catch (Exception ignored) {
             // encoder was stopped
         }
@@ -210,9 +278,18 @@ final class ClipRecorder {
     private void addVideo(Sample s) {
         synchronized (lock) {
             video.add(s);
+            videoBytes += s.data.length;
             long cutoff = s.ptsUs - windowUs;
-            while (!video.isEmpty() && video.get(0).ptsUs < cutoff) video.remove(0);
-            while (!video.isEmpty() && (video.get(0).flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) video.remove(0);
+            while (!video.isEmpty() && (video.get(0).ptsUs < cutoff || videoBytes > maxVideoBytes)) {
+                if (video.get(0).ptsUs >= cutoff && !warnedMemory) {
+                    warnedMemory = true;
+                    DebugLog.log("Clip memory limit reached; clips will be shorter than the slider says");
+                }
+                videoBytes -= video.remove(0).data.length;
+            }
+            while (!video.isEmpty() && (video.get(0).flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) {
+                videoBytes -= video.remove(0).data.length;
+            }
         }
     }
 
@@ -232,12 +309,13 @@ final class ClipRecorder {
     }
 
     void fail() {
+        if (videoSurface != null) DebugLog.log("Clip video stopped (drawing into the encoder failed)");
         videoSurface = null;
     }
 
     /** Roblox left the screen: drop the old footage so a clip never contains a gap. */
     void reset() {
-        synchronized (lock) { video.clear(); audio.clear(); }
+        synchronized (lock) { video.clear(); audio.clear(); videoBytes = 0; }
     }
 
     void requestKeyFrame() {
@@ -250,23 +328,24 @@ final class ClipRecorder {
         } catch (RuntimeException ignored) {}
     }
 
-    synchronized void stop() {
+    void stop() {
         running = false;
-        videoSurface = null;
-        stopVideo();
-        if (aThread != null) {
-            try { aThread.join(500); } catch (InterruptedException ignored) {}
+        synchronized (this) {
+            videoSurface = null;
+            stopVideo();
+        }
+        Thread t = aThread;
+        if (t != null) {
+            // Stopping the recorder wakes up a read that is waiting for sound; the audio
+            // thread then frees everything itself, so nothing is freed while still in use.
+            AudioRecord r = rec;
+            if (r != null) {
+                try { r.stop(); } catch (RuntimeException ignored) {}
+            }
+            try { t.join(1500); } catch (InterruptedException ignored) {}
             aThread = null;
-        }
-        if (rec != null) {
-            try { rec.stop(); } catch (RuntimeException ignored) {}
-            rec.release();
-            rec = null;
-        }
-        if (aenc != null) {
-            try { aenc.stop(); } catch (RuntimeException ignored) {}
-            aenc.release();
-            aenc = null;
+        } else {
+            releaseAudio();
         }
         if (current == this) current = null;
     }
@@ -278,12 +357,14 @@ final class ClipRecorder {
         Context app = ctx.getApplicationContext();
         new Thread(() -> {
             String msg;
+            boolean ok = false;
             try {
                 msg = doSave(app, seconds, trimUs);
+                ok = msg.startsWith("Saved");
             } catch (Exception e) {
                 msg = "Couldn't save the clip: " + e.getMessage();
             }
-            cb.done(msg);
+            cb.done(ok, msg);
         }, "glimmer-clip").start();
     }
 
@@ -345,6 +426,12 @@ final class ClipRecorder {
             throw e;
         }
         long secs = (last - startPts) / 1_000_000L;
-        return "Saved the last " + secs + "s to Movies/Glimmer" + (withAudio ? "" : " (no sound)");
+        String note = "";
+        if (!withAudio) note = " (no sound)";
+        else if (lastSoundUs < startPts) {
+            note = " (sound was silent)";
+            DebugLog.log("Clip sound was completely silent: Roblox may block recording its sound");
+        }
+        return "Saved the last " + secs + "s to Movies/Glimmer" + note;
     }
 }

@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.view.Surface;
+import android.widget.RemoteViews;
 import android.widget.Toast;
 
 /** Foreground service that owns the screen capture of the chosen app. */
@@ -24,6 +25,21 @@ public class FilterService extends Service {
     static final String ACTION_STOP = "com.glimmer.filter.STOP";
     static final String ACTION_CLIP = "com.glimmer.filter.CLIP";
     static final String ACTION_SHOT = "com.glimmer.filter.SHOT";
+    static final String ACTION_PRESET_NEXT = "com.glimmer.filter.PRESET_NEXT";
+    static final String ACTION_PRESET_PREV = "com.glimmer.filter.PRESET_PREV";
+    static final String ACTION_BRIGHT_UP = "com.glimmer.filter.BRIGHT_UP";
+    static final String ACTION_BRIGHT_DOWN = "com.glimmer.filter.BRIGHT_DOWN";
+    static final String ACTION_CONTRAST_UP = "com.glimmer.filter.CONTRAST_UP";
+    static final String ACTION_CONTRAST_DOWN = "com.glimmer.filter.CONTRAST_DOWN";
+    static final String ACTION_WARM_UP = "com.glimmer.filter.WARM_UP";
+    static final String ACTION_WARM_DOWN = "com.glimmer.filter.WARM_DOWN";
+    static final String ACTION_SAVER_TOGGLE = "com.glimmer.filter.SAVER_TOGGLE";
+    static final String ACTION_HUD_TOGGLE = "com.glimmer.filter.HUD_TOGGLE";
+    static final String ACTION_PROFILE_NEXT = "com.glimmer.filter.PROFILE_NEXT";
+    private static final int NOTIF_ID = 1;
+    /** How far one +/- tap moves a slider (0..100). */
+    private static final int SLIDER_STEP = 4;
+    private static final int CONTRAST = 1, WARMTH = 3;
     static final String EXTRA_RESULT_CODE = "rc";
     static final String EXTRA_DATA = "data";
     private static final String CHANNEL = "glimmer";
@@ -46,38 +62,32 @@ public class FilterService extends Service {
             shutdown();
             return START_NOT_STICKY;
         }
-        if (ACTION_CLIP.equals(intent.getAction())) { clipNow(true); return START_NOT_STICKY; }
-        if (ACTION_SHOT.equals(intent.getAction())) { shotNow(); return START_NOT_STICKY; }
+        String act = intent.getAction();
+        if (isAdjustAction(act)) {
+            if (projection == null) {
+                if (instance != this) stopSelf();
+                return START_NOT_STICKY;
+            }
+            adjust(act);
+            return START_NOT_STICKY;
+        }
+        if (ACTION_CLIP.equals(intent.getAction()) || ACTION_SHOT.equals(intent.getAction())) {
+            if (projection == null) {
+                // The filter isn't running (old notification or tile): nothing to save.
+                toast("Start the Glimmer filter first.");
+                if (instance != this) stopSelf();
+                return START_NOT_STICKY;
+            }
+            if (ACTION_CLIP.equals(intent.getAction())) clipNow(true); else shotNow();
+            return START_NOT_STICKY;
+        }
         if (!ACTION_START.equals(intent.getAction()) || projection != null) {
             return START_NOT_STICKY;
         }
 
         createChannel();
-        Intent stop = new Intent(this, FilterService.class).setAction(ACTION_STOP);
-        PendingIntent stopPi = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder nb = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_menu_view)
-                .setContentTitle("Glimmer is running")
-                .setContentText("Expand this to use Clip, Screenshot or Stop.")
-                .setStyle(new Notification.BigTextStyle().bigText(
-                        "Clip saves the last seconds of play. Screenshot saves the current frame. "
-                        + "Neither includes the notification bar."))
-                .setOngoing(true);
-        {
-            nb.addAction(new Notification.Action.Builder(null, "Clip",
-                    PendingIntent.getService(this, 1,
-                            new Intent(this, FilterService.class).setAction(ACTION_CLIP),
-                            PendingIntent.FLAG_IMMUTABLE)).build());
-        }
-        {
-            nb.addAction(new Notification.Action.Builder(null, "Screenshot",
-                    PendingIntent.getService(this, 2,
-                            new Intent(this, FilterService.class).setAction(ACTION_SHOT),
-                            PendingIntent.FLAG_IMMUTABLE)).build());
-        }
-        nb.addAction(new Notification.Action.Builder(null, "Stop", stopPi).build());
-        Notification n = nb.build();
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        Notification n = buildNotification();
+        startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
 
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent data = intent.getParcelableExtra(EXTRA_DATA, Intent.class);
@@ -92,31 +102,169 @@ public class FilterService extends Service {
         projection = mpm.getMediaProjection(resultCode, data);
         // Android 14 requires the callback to be registered before creating a display.
         projection.registerCallback(new MediaProjection.Callback() {
+            private boolean firstVisibility = true;
+
+            /**
+             * Android reports whether the captured content is on screen. Right after you pick,
+             * Glimmer is in front, so a single-app capture of Roblox is NOT visible. If Android
+             * says it is visible while Glimmer is in front, you shared the entire screen, which
+             * would make the filter capture itself (a smeared mirror-in-a-mirror picture).
+             */
+            @Override
+            public void onCapturedContentVisibilityChanged(boolean visible) {
+                boolean first = firstVisibility;
+                firstVisibility = false;
+                if (!first || !visible) return;
+                main.postDelayed(() -> {
+                    FilterAccessibilityService a = FilterAccessibilityService.instance;
+                    String front = a != null ? a.frontPackage() : null;
+                    DebugLog.log("Capture visible at start, app in front: " + front);
+                    if (getPackageName().equals(front)) {
+                        DebugLog.log("Looks like the entire screen was shared; stopping");
+                        Toast.makeText(FilterService.this, "You shared the entire screen. Start again "
+                                + "and pick \"A single app\", then Roblox.", Toast.LENGTH_LONG).show();
+                        shutdown();
+                    }
+                }, 300);
+            }
+
             @Override
             public void onStop() {
+                DebugLog.log("Android stopped the screen capture");
                 main.post(FilterService.this::shutdown);
             }
         }, main);
         instance = this;
+        DebugLog.log("Filter started (clips " + (Prefs.clip ? "on" : "off") + ")");
         if (Prefs.clip) {
             ClipRecorder cr = new ClipRecorder(Prefs.clipSecs);
             try {
                 cr.startAudio(this, projection);
             } catch (Exception e) {
                 Toast.makeText(this, "Clips will have no sound: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                DebugLog.log("Clip audio failed: " + e);
             }
             ClipRecorder.current = cr;
         }
-        GlRenderer.shotSink = this::saveScreenshot;
+        GlRenderer.shotSink = this::saveScreenshots;
+        if (Prefs.sound) Feedback.preload();
         Saver.start(this);
         a11y.startOverlay();
         return START_NOT_STICKY;
     }
 
+    private static boolean isAdjustAction(String a) {
+        return ACTION_PRESET_NEXT.equals(a) || ACTION_PRESET_PREV.equals(a)
+                || ACTION_BRIGHT_UP.equals(a) || ACTION_BRIGHT_DOWN.equals(a)
+                || ACTION_CONTRAST_UP.equals(a) || ACTION_CONTRAST_DOWN.equals(a)
+                || ACTION_WARM_UP.equals(a) || ACTION_WARM_DOWN.equals(a)
+                || ACTION_SAVER_TOGGLE.equals(a) || ACTION_HUD_TOGGLE.equals(a)
+                || ACTION_PROFILE_NEXT.equals(a);
+    }
+
+    /** The "Glimmer is running" notification: Clip, Screenshot, Stop, plus rows of quick settings. */
+    private Notification buildNotification() {
+        RemoteViews rv = new RemoteViews(getPackageName(), R.layout.notif_adjust);
+        rv.setTextViewText(R.id.notif_title, "Filter: " + presetLabel());
+        String profile = Prefs.activeProfileName(this);
+        rv.setTextViewText(R.id.notif_status, "Bright " + signed(Prefs.progress[Presets.BRIGHTNESS] - 50)
+                + "  \u00B7  Contrast " + signed(Prefs.progress[CONTRAST] - 50)
+                + "  \u00B7  Warmth " + signed(Prefs.progress[WARMTH] - 50)
+                + "  \u00B7  " + (profile == null ? "No profile" : profile));
+        rv.setTextViewText(R.id.notif_saver, "Saver: " + (Prefs.saver ? "on" : "off"));
+        rv.setTextViewText(R.id.notif_hud, "Stats: " + (Prefs.hud ? "on" : "off"));
+        rv.setOnClickPendingIntent(R.id.notif_prev, service(4, ACTION_PRESET_PREV));
+        rv.setOnClickPendingIntent(R.id.notif_next, service(5, ACTION_PRESET_NEXT));
+        rv.setOnClickPendingIntent(R.id.notif_dim, service(6, ACTION_BRIGHT_DOWN));
+        rv.setOnClickPendingIntent(R.id.notif_bright, service(7, ACTION_BRIGHT_UP));
+        rv.setOnClickPendingIntent(R.id.notif_contrast_dn, service(8, ACTION_CONTRAST_DOWN));
+        rv.setOnClickPendingIntent(R.id.notif_contrast_up, service(9, ACTION_CONTRAST_UP));
+        rv.setOnClickPendingIntent(R.id.notif_warm_dn, service(10, ACTION_WARM_DOWN));
+        rv.setOnClickPendingIntent(R.id.notif_warm_up, service(11, ACTION_WARM_UP));
+        rv.setOnClickPendingIntent(R.id.notif_saver, service(12, ACTION_SAVER_TOGGLE));
+        rv.setOnClickPendingIntent(R.id.notif_hud, service(13, ACTION_HUD_TOGGLE));
+        rv.setOnClickPendingIntent(R.id.notif_profile, service(14, ACTION_PROFILE_NEXT));
+
+        Notification.Builder nb = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setContentTitle("Glimmer is running")
+                .setContentText("Expand this to change the look, or use Clip, Screenshot or Stop.")
+                .setStyle(new Notification.DecoratedCustomViewStyle())
+                .setCustomBigContentView(rv)
+                .setContentIntent(PendingIntent.getActivity(this, 3,
+                        new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_IMMUTABLE))
+                .setOnlyAlertOnce(true)
+                .setOngoing(true);
+        if (Prefs.clip) nb.addAction(new Notification.Action.Builder(null, "Clip", service(1, ACTION_CLIP)).build());
+        nb.addAction(new Notification.Action.Builder(null, "Screenshot", service(2, ACTION_SHOT)).build());
+        nb.addAction(new Notification.Action.Builder(null, "Stop", service(0, ACTION_STOP)).build());
+        return nb.build();
+    }
+
+    private PendingIntent service(int code, String action) {
+        return PendingIntent.getService(this, code,
+                new Intent(this, FilterService.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static String signed(int d) {
+        return d > 0 ? "+" + d : String.valueOf(d);
+    }
+
+    /** Built-in presets followed by the user's saved ones. */
+    private java.util.List<int[]> allPresetValues() {
+        java.util.List<int[]> all = new java.util.ArrayList<>(java.util.Arrays.asList(Prefs.PRESETS));
+        for (Prefs.Custom c : Prefs.loadCustom(this)) all.add(c.v);
+        return all;
+    }
+
+    private String presetLabel() {
+        int b = Prefs.matchBuiltIn(Prefs.progress);
+        if (b >= 0) return Prefs.PRESET_NAMES[b];
+        for (Prefs.Custom c : Prefs.loadCustom(this)) {
+            if (java.util.Arrays.equals(c.v, Prefs.progress)) return c.name;
+        }
+        return "Custom";
+    }
+
+    private void nudge(int slider, int delta) {
+        Prefs.set(this, slider, Presets.step(Prefs.progress[slider], delta));
+    }
+
+    /** One tap on a notification quick setting. */
+    private void adjust(String act) {
+        switch (act) {
+            case ACTION_BRIGHT_UP: nudge(Presets.BRIGHTNESS, SLIDER_STEP); break;
+            case ACTION_BRIGHT_DOWN: nudge(Presets.BRIGHTNESS, -SLIDER_STEP); break;
+            case ACTION_CONTRAST_UP: nudge(CONTRAST, SLIDER_STEP); break;
+            case ACTION_CONTRAST_DOWN: nudge(CONTRAST, -SLIDER_STEP); break;
+            case ACTION_WARM_UP: nudge(WARMTH, SLIDER_STEP); break;
+            case ACTION_WARM_DOWN: nudge(WARMTH, -SLIDER_STEP); break;
+            case ACTION_SAVER_TOGGLE: Prefs.setSaver(this, !Prefs.saver); break;
+            case ACTION_HUD_TOGGLE: Prefs.setHud(this, !Prefs.hud); break;
+            case ACTION_PROFILE_NEXT: {
+                int n = Prefs.loadProfiles(this).size();
+                if (n == 0) { toast("No profiles yet. Make one in Glimmer."); return; }
+                Prefs.selectProfile(this, Presets.cycle(n, Prefs.activeProfile, 1));
+                break;
+            }
+            default: { // ACTION_PRESET_NEXT / ACTION_PRESET_PREV
+                java.util.List<int[]> all = allPresetValues();
+                int cur = Presets.indexOf(all, Prefs.progress);
+                int next = Presets.cycle(all.size(), cur, ACTION_PRESET_NEXT.equals(act) ? 1 : -1);
+                if (next < 0) return;
+                Prefs.applyValues(this, all.get(next));
+            }
+        }
+        DebugLog.log("Notification change: " + act.substring(act.lastIndexOf('.') + 1) + " -> "
+                + presetLabel() + ", sliders " + java.util.Arrays.toString(Prefs.progress));
+        getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification());
+    }
+
     /** The overlay's surface is ready (or resized); (re)connect the capture to it. */
     void attach(Surface s, int w, int h) {
+        surface = s;   // always the newest target: the old one is released right after this
         if (projection == null) return;
-        surface = s;
         int dpi = getResources().getDisplayMetrics().densityDpi;
         if (display == null) {
             display = projection.createVirtualDisplay("glimmer", w, h, dpi,
@@ -139,7 +287,13 @@ public class FilterService extends Service {
         if (display != null) display.setSurface(a ? surface : null);
     }
 
+    /** Stop everything (used when the accessibility service is turned off). */
+    void stopNow() {
+        main.post(this::shutdown);
+    }
+
     private void shutdown() {
+        if (instance == this) DebugLog.log("Filter stopped");
         active = false;
         if (display != null) { display.release(); display = null; }
         if (projection != null) {
@@ -150,7 +304,11 @@ public class FilterService extends Service {
         if (a11y != null) a11y.stopOverlay();
         Saver.stop(this);
         ClipRecorder cr = ClipRecorder.current;
-        if (cr != null) cr.stop();
+        if (cr != null) {
+            ClipRecorder.current = null;
+            // Stopping the recorder can take a second; don't freeze the app while it does.
+            new Thread(cr::stop, "glimmer-clip-stop").start();
+        }
         GlRenderer.shotSink = null;
         instance = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
@@ -184,7 +342,12 @@ public class FilterService extends Service {
             long opened = FilterAccessibilityService.shadeOpenedUs;
             if (opened > 0) trimUs = Math.max(trimUs, nowUs - (opened - 1_000_000L));
         }
-        cr.save(this, Prefs.clipSecs, trimUs, this::toast);
+        DebugLog.log("Clip requested" + (fromNotification ? " from notification/tile" : ""));
+        cr.save(this, Prefs.clipSecs, trimUs, (ok, msg) -> {
+            DebugLog.log("Clip: " + msg);
+            toast(msg);
+            if (ok) Feedback.saved(this, true);
+        });
     }
 
     void shotNow() {
@@ -193,20 +356,37 @@ public class FilterService extends Service {
         if (a != null) a.requestShot();
     }
 
-    private void saveScreenshot(android.graphics.Bitmap bmp) {
+    /** @param raw the same frame without the filter, or null if that option is off. */
+    private void saveScreenshots(android.graphics.Bitmap filtered, android.graphics.Bitmap raw) {
         new Thread(() -> {
-            android.net.Uri uri = MediaOut.createImage(this);
-            if (uri == null) { toast("Couldn't save the screenshot."); return; }
-            try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
-                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, os);
-                MediaOut.publish(this, uri);
-                toast("Screenshot saved to Pictures/Glimmer");
-            } catch (Exception e) {
-                MediaOut.discard(this, uri);
+            boolean ok = saveImage(filtered, "");
+            if (raw != null) ok &= saveImage(raw, "_original");
+            if (ok) {
+                toast(raw != null ? "Saved filtered + original to Pictures/Glimmer"
+                        : "Screenshot saved to Pictures/Glimmer");
+                Feedback.saved(this, false);
+            } else {
                 toast("Couldn't save the screenshot.");
             }
-            bmp.recycle();
         }, "glimmer-shot").start();
+    }
+
+    private boolean saveImage(android.graphics.Bitmap bmp, String suffix) {
+        android.net.Uri uri = MediaOut.createImage(this, suffix);
+        if (uri == null) { bmp.recycle(); return false; }
+        boolean ok = false;
+        try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, os);
+            ok = true;
+        } catch (Exception e) {
+            DebugLog.log("Screenshot save failed: " + e);
+        }
+        if (ok) {
+            try { MediaOut.publish(this, uri); } catch (RuntimeException e) { ok = false; }
+        }
+        if (!ok) MediaOut.discard(this, uri);
+        bmp.recycle();
+        return ok;
     }
 
     private void toast(String msg) {

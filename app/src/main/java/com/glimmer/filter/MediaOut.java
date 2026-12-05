@@ -17,13 +17,14 @@ final class MediaOut {
                 Environment.DIRECTORY_MOVIES + "/Glimmer");
     }
 
-    static Uri createImage(Context c) {
-        return create(c, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ".jpg", "image/jpeg",
+    static Uri createImage(Context c, String suffix) {
+        return create(c, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, suffix + ".jpg", "image/jpeg",
                 Environment.DIRECTORY_PICTURES + "/Glimmer");
     }
 
     private static Uri create(Context c, Uri collection, String ext, String mime, String dir) {
-        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        // Milliseconds in the name so two saves in the same second don't clash.
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, "Glimmer_" + stamp + ext);
         v.put(MediaStore.MediaColumns.MIME_TYPE, mime);

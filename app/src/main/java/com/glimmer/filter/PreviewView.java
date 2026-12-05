@@ -20,7 +20,9 @@ import javax.microedition.khronos.opengles.GL10;
 /** Shows a sample scene: normal on the left, with the current filter on the right. */
 final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
-    private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f};
+    /** No filter. Passed as the left side of {@link #setAB} it means "the original picture". */
+    static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f};
+    private static final float[] NEUTRAL_FX = new float[Effects.COUNT];
     // Flips Y because bitmaps are uploaded top row first.
     private static final float[] FLIP = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
     private static final float[] QUAD = {-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1};
@@ -28,10 +30,27 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
     private volatile Bitmap scene;
     private volatile Bitmap pending;
     private final FloatBuffer quad;
-    private int program, aPos, aTex, uMat, uTexel, uTex;
-    private int uSharpen, uContrast, uSat, uWarm, uGlow, uVig, uBright;
-    private int texture;
+    /** Plain program (always) and the Smart one (built only when a smart step is on; plain if it fails). */
+    private GlRenderer.Prog plain, smartProg;
+    private boolean smartFailed;
+    private int texture, mapTex, lutTex, lutUploaded = -1;
+    private boolean mapStale = true;
+    private final float[] smart = new float[SmartFx.COUNT];
+    private final float[] cbMat = new float[9];
     private int width = 1, height = 1;
+    /** Blind test pair, or null for the normal view. Replaced as a whole so the GL thread never sees half an update. */
+    private volatile AB ab;
+
+    private static final class AB {
+        final float[] left, right;
+        final boolean leftPlain;
+
+        AB(float[] left, float[] right, boolean leftPlain) {
+            this.left = left;
+            this.right = right;
+            this.leftPlain = leftPlain;
+        }
+    }
 
     PreviewView(Context c) {
         super(c);
@@ -46,28 +65,14 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        String frag = GlRenderer.FRAG
-                .replace("#extension GL_OES_EGL_image_external : require\n", "")
-                .replace("samplerExternalOES", "sampler2D");
-        String vert =
-                "attribute vec2 aPos; attribute vec2 aTex; uniform mat4 uMat;\n"
-              + "varying vec2 vTex; varying vec2 vUV;\n"
-              + "void main(){ gl_Position = vec4(aPos,0.0,1.0);"
-              + " vTex = (uMat * vec4(aTex,0.0,1.0)).xy; vUV = aTex; }\n";
-        program = GlRenderer.link(GlRenderer.compile(GLES20.GL_VERTEX_SHADER, vert),
-                GlRenderer.compile(GLES20.GL_FRAGMENT_SHADER, frag));
-        aPos = GLES20.glGetAttribLocation(program, "aPos");
-        aTex = GLES20.glGetAttribLocation(program, "aTex");
-        uMat = GLES20.glGetUniformLocation(program, "uMat");
-        uTexel = GLES20.glGetUniformLocation(program, "uTexel");
-        uTex = GLES20.glGetUniformLocation(program, "uTex");
-        uSharpen = GLES20.glGetUniformLocation(program, "uSharpen");
-        uContrast = GLES20.glGetUniformLocation(program, "uContrast");
-        uSat = GLES20.glGetUniformLocation(program, "uSat");
-        uWarm = GLES20.glGetUniformLocation(program, "uWarm");
-        uGlow = GLES20.glGetUniformLocation(program, "uGlow");
-        uVig = GLES20.glGetUniformLocation(program, "uVig");
-        uBright = GLES20.glGetUniformLocation(program, "uBright");
+        plain = GlRenderer.Prog.load(toSampler2D(GlRenderer.FRAG));
+        smartProg = null;
+        smartFailed = false;
+        mapTex = GlRenderer.makeTexture(1, LocalMap.W, LocalMap.H, GLES20.GL_LUMINANCE, flat());
+        lutTex = GlRenderer.makeTexture(2, LutBuilder.WIDTH, LutBuilder.HEIGHT, GLES20.GL_RGBA,
+                GlRenderer.wrap(LutBuilder.build(0)));
+        lutUploaded = 0;
+        mapStale = true;
 
         int[] t = new int[1];
         GLES20.glGenTextures(1, t, 0);
@@ -80,9 +85,26 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, scene, 0);
     }
 
+    /** The preview draws a normal 2D texture, not the camera-style external one. */
+    private static String toSampler2D(String frag) {
+        return frag.replace("#extension GL_OES_EGL_image_external : require\n", "")
+                .replace("samplerExternalOES", "sampler2D");
+    }
+
     /** Show a different image (null = built-in sample). Safe to call from the UI thread. */
     void setImage(Bitmap b) {
         pending = b != null ? b : makeScene();
+        requestRender();
+    }
+
+    /**
+     * Blind test view: the left half drawn with {@code left9}, the right half with {@code right9} (shader
+     * values). Extra effects and smart picture are the same on both sides; {@link #NEUTRAL} on the left
+     * means the plain original. Either one null goes back to the normal original | filtered view.
+     * Never changes the saved settings. Safe to call from the UI thread.
+     */
+    void setAB(float[] left9, float[] right9) {
+        ab = left9 == null || right9 == null ? null : new AB(left9.clone(), right9.clone(), left9 == NEUTRAL);
         requestRender();
     }
 
@@ -100,37 +122,93 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
             scene = next;
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, next, 0);
+            mapStale = true;
         }
+        if (mapStale) uploadMap();
         GLES20.glClearColor(0.08f, 0.08f, 0.1f, 1f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         int half = (width - 4) / 2;
+        AB pair = ab;
         GLES20.glViewport(0, 0, half, height);
-        draw(NEUTRAL);
+        if (pair == null) draw(NEUTRAL, false);
+        else draw(pair.left, !pair.leftPlain);
         GLES20.glViewport(width - half, 0, half, height);
-        draw(Prefs.values);
+        draw(pair == null ? Prefs.values : pair.right, true);
     }
 
-    private void draw(float[] v) {
-        GLES20.glUseProgram(program);
+    /** A brightness map of the sample picture for "Lift dark areas" (the real one comes from the screen). */
+    private void uploadMap() {
+        mapStale = false;
+        Bitmap s = scene;
+        Bitmap small = Bitmap.createScaledBitmap(s, LocalMap.W, LocalMap.H, true);
+        int[] px = new int[LocalMap.COUNT];
+        small.getPixels(px, 0, LocalMap.W, 0, 0, LocalMap.W, LocalMap.H);
+        if (small != s) small.recycle();
+        byte[] m = new byte[LocalMap.COUNT];
+        for (int y = 0; y < LocalMap.H; y++) {          // map row 0 = bottom of the picture
+            for (int x = 0; x < LocalMap.W; x++) {
+                int c = px[(LocalMap.H - 1 - y) * LocalMap.W + x];
+                m[y * LocalMap.W + x] = (byte) Math.round(SceneStats.luma((c >> 16) & 255, (c >> 8) & 255, c & 255) * 255f);
+            }
+        }
+        GlRenderer.updateTexture(1, mapTex, LocalMap.W, LocalMap.H, GLES20.GL_LUMINANCE, GlRenderer.wrap(m));
+    }
+
+    private static java.nio.ByteBuffer flat() {
+        byte[] b = new byte[LocalMap.COUNT];
+        java.util.Arrays.fill(b, (byte) 128);
+        return GlRenderer.wrap(b);
+    }
+
+    private void draw(float[] v, boolean filtered) {
+        boolean useSmart = false;
+        if (filtered) {
+            SmartFx.compute(Prefs.localContrast, Prefs.localContrastAmt, Prefs.edgeSmooth,
+                    Prefs.lutOn, Prefs.lutLook, Prefs.lutAmt, Prefs.colorBlindOn, Prefs.colorBlindMode,
+                    Prefs.colorBlindAmt, Prefs.visibilityBoost, Prefs.visibilityAmt, true, smart, cbMat);
+            for (int i = 0; i < SmartFx.COUNT; i++) if (smart[i] > 0f) useSmart = true;
+        }
+        GlRenderer.Prog p = plain;
+        if (useSmart) {
+            if (smartProg == null && !smartFailed) {
+                try {
+                    smartProg = GlRenderer.Prog.load(toSampler2D(GlRenderer.FRAG_SMART));
+                } catch (RuntimeException e) {
+                    smartFailed = true;
+                    DebugLog.log("Preview: smart picture shader failed, using the plain picture: " + e.getMessage());
+                }
+            }
+            if (smartProg != null) p = smartProg; else useSmart = false;
+        }
+        GLES20.glUseProgram(p.id);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
-        GLES20.glUniform1i(uTex, 0);
-        GLES20.glUniformMatrix4fv(uMat, 1, false, FLIP, 0);
+        GLES20.glUniform1i(p.uTex, 0);
+        GLES20.glUniformMatrix4fv(p.uMat, 1, false, FLIP, 0);
         Bitmap s = scene;
-        GLES20.glUniform2f(uTexel, 1f / s.getWidth(), 1f / s.getHeight());
-        GLES20.glUniform1f(uSharpen, v[0]);
-        GLES20.glUniform1f(uContrast, v[1]);
-        GLES20.glUniform1f(uSat, v[2]);
-        GLES20.glUniform1f(uWarm, v[3]);
-        GLES20.glUniform1f(uGlow, v[4]);
-        GLES20.glUniform1f(uVig, v[5]);
-        GLES20.glUniform1f(uBright, v[6]);
+        GLES20.glUniform2f(p.uTexel, 1f / s.getWidth(), 1f / s.getHeight());
+        for (int i = 0; i < 9; i++) GLES20.glUniform1f(p.sl[i], v[i]);
+        GlRenderer.setFx(p.fx, filtered ? Prefs.fxValues : NEUTRAL_FX, 0f);
+        if (useSmart) {
+            int look = Prefs.lutLook;
+            if (smart[SmartFx.LUT] > 0f && look != lutUploaded) {
+                GlRenderer.updateTexture(2, lutTex, LutBuilder.WIDTH, LutBuilder.HEIGHT, GLES20.GL_RGBA,
+                        GlRenderer.wrap(LutBuilder.build(look)));
+                lutUploaded = look;
+            }
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mapTex);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GlRenderer.setSmart(p.smartLoc, smart, cbMat);
+        }
         quad.position(0);
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
-        GLES20.glEnableVertexAttribArray(aPos);
+        GLES20.glVertexAttribPointer(p.aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
+        GLES20.glEnableVertexAttribArray(p.aPos);
         quad.position(2);
-        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quad);
-        GLES20.glEnableVertexAttribArray(aTex);
+        GLES20.glVertexAttribPointer(p.aTex, 2, GLES20.GL_FLOAT, false, 16, quad);
+        GLES20.glEnableVertexAttribArray(p.aTex);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
     }
 

@@ -55,6 +55,8 @@ public class FilterAccessibilityService extends AccessibilityService {
     private int hudLastFrames;
     private int hudFps;
     private long playedMs;
+    /** Built only while "Guess stutter causes" is on. */
+    private PlayContext playContext;
     private final Runnable hudTick = new Runnable() {
         @Override public void run() {
             if (hudView == null) return;
@@ -67,7 +69,9 @@ public class FilterAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        DebugLog.init(this);
         Prefs.load(this);
+        DebugLog.log("Accessibility service connected");
     }
 
     @Override
@@ -80,8 +84,46 @@ public class FilterAccessibilityService extends AccessibilityService {
             CharSequence cls = event.getClassName();
             if (cls == null || !cls.toString().endsWith("MainActivity")) return;
         }
+        if (pkg.toString().equals(SYSTEMUI)) {
+            // System UI also shows the volume slider and pop-up notifications. Those are not the
+            // notification bar, so only treat it as the bar if System UI actually takes over the
+            // screen (becomes the active window). Check a few times: focus can move a bit late.
+            if (!robloxInFront) return;
+            CharSequence cls = event.getClassName();
+            String c = cls == null ? "" : cls.toString().toLowerCase(java.util.Locale.US);
+            if (c.contains("volume")) {
+                DebugLog.log("ignored volume panel");
+                return;
+            }
+            sysuiEventUs = System.nanoTime() / 1000;
+            main.removeCallbacks(shadeCheck);
+            shadeChecks = 0;
+            main.post(shadeCheck);
+            return;
+        }
         evaluate(pkg.toString(), false);
     }
+
+    private static final String SYSTEMUI = "com.android.systemui";
+    private long sysuiEventUs;
+    private int shadeChecks;
+    private final Runnable shadeCheck = new Runnable() {
+        @Override public void run() {
+            if (glView == null || !robloxInFront || shadeOpen) return;
+            android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+            CharSequence p = root != null ? root.getPackageName() : null;
+            if (p != null && SYSTEMUI.equals(p.toString())) {
+                evaluate(SYSTEMUI, false);
+                if (shadeOpen) shadeOpenedUs = sysuiEventUs; // when it started opening
+                return;
+            }
+            if (++shadeChecks < 3) {
+                main.postDelayed(this, 150);
+            } else {
+                DebugLog.log("System UI popup (not the notification bar), filter stays on");
+            }
+        }
+    };
 
     /**
      * Works out what is on top. The notification shade is not "leaving Roblox": the capture
@@ -91,13 +133,14 @@ public class FilterAccessibilityService extends AccessibilityService {
     private int pendFront = -1, pendShade = -1, pendCount;
 
     private void evaluate(String p, boolean fromPoll) {
+        if (IgnoredApps.isIgnored(p)) return; // e.g. Game Mode's panel: not a different app
         boolean front = robloxInFront, shade = shadeOpen;
         if (p.equals(getPackageName())) {
             if (fromPoll) return; // our overlays are not "the app on top"
             front = false; shade = false;
         } else if (p.equals(Prefs.TARGET_PACKAGE)) {
             front = true; shade = false;
-        } else if (p.equals("com.android.systemui")) {
+        } else if (p.equals(SYSTEMUI)) {
             if (front) shade = true;
         } else if (!p.contains("inputmethod") && !p.contains("keyboard")) {
             front = false; shade = false;
@@ -107,14 +150,26 @@ public class FilterAccessibilityService extends AccessibilityService {
             // Polling is noisy: act only when the same new answer comes twice in a row.
             int f = front ? 1 : 0, s2 = shade ? 1 : 0;
             if (f == pendFront && s2 == pendShade) pendCount++; else { pendFront = f; pendShade = s2; pendCount = 1; }
-            if (pendCount < 2) return;
+            if (pendCount < 2) {
+                DebugLog.log("poll saw " + p + " (waiting for a 2nd match)");
+                return;
+            }
         }
         pendCount = 0;
+        DebugLog.log((fromPoll ? "poll" : "event") + " " + p + " -> roblox " + (front ? "IN FRONT" : "not in front")
+                + (shade ? ", notification bar open" : "") + " => filter " + ((front && !shade) ? "SHOWN" : "HIDDEN"));
         if (shade && !shadeOpen) shadeOpenedUs = System.nanoTime() / 1000;
         if (!shade) shadeOpenedUs = 0;
         robloxInFront = front;
         shadeOpen = shade;
         applyVisibility();
+    }
+
+    /** Package of the app on top right now, or null if unknown. */
+    String frontPackage() {
+        android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+        CharSequence p = root != null ? root.getPackageName() : null;
+        return p != null ? p.toString() : null;
     }
 
     /** Take one filtered screenshot (works with the shade open: it grabs Roblox's own frame). */
@@ -130,8 +185,12 @@ public class FilterAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        DebugLog.log("Accessibility service turned off");
         stopOverlay();
         instance = null;
+        // Without the overlay the filter can't show anything, so stop the capture too.
+        FilterService s = FilterService.instance;
+        if (s != null) s.stopNow();
         super.onDestroy();
     }
 
@@ -143,12 +202,24 @@ public class FilterAccessibilityService extends AccessibilityService {
             glView.setEGLContextClientVersion(2);
             glView.setEGLConfigChooser(new RecordableChooser());
             glView.setPreserveEGLContextOnPause(true);
-            renderer = new GlRenderer(glView, (surface, w, h) -> main.post(() -> {
+            renderer = new GlRenderer(glView, (surface, w, h, releaseOld) -> main.post(() -> {
                 FilterService s = FilterService.instance;
                 if (s != null) s.attach(surface, w, h);
+                if (releaseOld != null) releaseOld.run();   // only now that the capture uses the new one
             }));
             glView.setRenderer(renderer);
             glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+            final float scale = Prefs.QUALITY_SCALE[Prefs.quality];
+            if (scale < 1f) {
+                // Draw at a lower resolution; the screen stretches it back up. Less work for the GPU.
+                glView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                    int w = r - l, h = b - t;
+                    if (w <= 0 || h <= 0 || (w == or - ol && h == ob - ot)) return;
+                    glView.getHolder().setFixedSize(Math.max(1, Math.round(w * scale)),
+                            Math.max(1, Math.round(h * scale)));
+                });
+            }
+            DebugLog.log("Overlay started, quality " + Prefs.QUALITY_NAMES[Prefs.quality]);
 
             params = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
@@ -164,6 +235,9 @@ public class FilterAccessibilityService extends AccessibilityService {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             params.alpha = 0f; // hidden until Roblox is in front
             wm.addView(glView, params);
+            playedMs = 0;
+            GlRenderer.shotRequested = false; // forget any request left from a previous session
+            Sessions.begin(this);
             addHud();
             addControls();
             main.removeCallbacks(poll);
@@ -174,6 +248,11 @@ public class FilterAccessibilityService extends AccessibilityService {
 
     void stopOverlay() {
         main.post(() -> {
+            if (glView != null) {
+                DebugLog.log("Overlay stopped");
+                Sessions.end(this);
+                FrameTimer.setActive(false);
+            }
             if (glView != null && wm != null) {
                 try { wm.removeView(glView); } catch (RuntimeException ignored) {}
             }
@@ -208,9 +287,7 @@ public class FilterAccessibilityService extends AccessibilityService {
     private void addHud() {
         hudView = new TextView(this);
         hudView.setTextColor(Color.WHITE);
-        hudView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         hudView.setTypeface(Typeface.MONOSPACE);
-        hudView.setBackgroundColor(0x99000000);
         int pad = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 5,
                 getResources().getDisplayMetrics());
         hudView.setPadding(pad * 2, pad, pad * 2, pad);
@@ -222,10 +299,11 @@ public class FilterAccessibilityService extends AccessibilityService {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        hudParams.gravity = Gravity.TOP | Gravity.END;
         hudParams.x = pad * 3;
         hudParams.y = pad * 2;
         hudParams.alpha = 0f;
+        hudLook = -1;
+        applyHudLook();
         wm.addView(hudView, hudParams);
         hudLastTick = System.currentTimeMillis();
         hudLastFrames = GlRenderer.frames;
@@ -280,15 +358,41 @@ public class FilterAccessibilityService extends AccessibilityService {
         return t;
     }
 
+    /** Position, text size and background from the settings; only touches the window if they changed. */
+    private int hudLook = -1;
+
+    private boolean applyHudLook() {
+        int look = (Prefs.hudMinimal ? 100000 : 0) + Prefs.hudPos * 10000 + Prefs.hudSize * 1000 + Prefs.hudBg;
+        if (look == hudLook) return false;
+        hudLook = look;
+        int pos = Prefs.hudPos;
+        hudParams.gravity = (pos < 2 ? Gravity.TOP : Gravity.BOTTOM)
+                | (pos % 2 == 0 ? Gravity.START : Gravity.END);
+        // Minimal mode shows only the FPS, so it can be much bigger.
+        hudView.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                Prefs.HUD_SIZE_SP[Prefs.hudSize] * (Prefs.hudMinimal ? 1.8f : 1f));
+        int a = Math.round(Prefs.hudBg / 100f * 255);
+        hudView.setBackgroundColor(a << 24);
+        return true;
+    }
+
+    private static boolean anyHudItem() {
+        if (Prefs.hudMinimal) return true;
+        for (boolean b : Prefs.hudItem) if (b) return true;
+        return false;
+    }
+
     private void updateHudVisibility() {
         if (controls != null) {
             controls.setVisibility((robloxInFront && !shadeOpen) ? android.view.View.VISIBLE : android.view.View.GONE);
         }
+        // Ping runs whenever you're playing (not only with the overlay on) so the
+        // after-game graph has it too.
+        if (robloxInFront && !shadeOpen) Pinger.start(); else Pinger.stop();
         if (hudView == null) return;
-        boolean show = robloxInFront && !shadeOpen && Prefs.hud;
+        boolean show = robloxInFront && !shadeOpen && Prefs.hud && anyHudItem();
         hudParams.alpha = show ? 1f : 0f;
         try { wm.updateViewLayout(hudView, hudParams); } catch (RuntimeException ignored) {}
-        if (show) Pinger.start(); else Pinger.stop();
     }
 
     private void updateHud() {
@@ -299,20 +403,56 @@ public class FilterAccessibilityService extends AccessibilityService {
         int fr = GlRenderer.frames;
         if (dt > 0) hudFps = Math.round((fr - hudLastFrames) * 1000f / dt);
         hudLastFrames = fr;
+        FrameTimer.setActive(robloxInFront && !shadeOpen);
         Saver.onFps(robloxInFront, hudFps);
+        if (robloxInFront && !shadeOpen) {
+            Sessions.sample(hudFps, Pinger.lastMs, Saver.batteryTempC);
+            Sessions.noteBattery(Saver.drainPerHour(), Saver.isCharging());
+            if (Prefs.heatPrint) HeatPrintFile.onSecond(this, Saver.batteryTempC, Saver.isCharging());
+            if (Prefs.stutterCause && FrameTimer.on()) {
+                if (playContext == null) playContext = new PlayContext(this);
+                Sessions.noteCause(FrameTimer.hitchesNow(), playContext.now());
+            }
+        }
+        if (!Prefs.stutterCause) playContext = null;
 
-        boolean show = robloxInFront && !shadeOpen && Prefs.hud;
+        boolean show = robloxInFront && !shadeOpen && Prefs.hud && anyHudItem();
         if (hudParams != null && (hudParams.alpha > 0f) != show) updateHudVisibility();
         if (!show) return;
+        if (applyHudLook()) {
+            try { wm.updateViewLayout(hudView, hudParams); } catch (RuntimeException ignored) {}
+        }
 
+        if (Prefs.hudMinimal) {
+            hudView.setText(String.valueOf(hudFps));
+            return;
+        }
         int ping = Pinger.lastMs;
         long secs = playedMs / 1000;
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        if (Prefs.hudItem[0]) parts.add("Ping " + (ping < 0 ? "--" : ping + "ms"));
+        if (Prefs.hudItem[1]) parts.add("FPS " + hudFps);
+        if (Prefs.hudItem[2]) parts.add(Saver.batteryPct < 0 ? "--%" : Saver.batteryPct + "%");
+        if (Prefs.hudItem[3]) parts.add(String.format(java.util.Locale.US, "%.1f\u00B0C", Saver.batteryTempC));
+        if (Prefs.hudItem[4]) parts.add(String.format(java.util.Locale.US, "%d:%02d:%02d",
+                secs / 3600, (secs / 60) % 60, secs % 60));
+        if (Prefs.hudItem[5]) {
+            float perHour = Saver.drainPerHour();
+            parts.add(Saver.isCharging() ? "Charging"
+                    : perHour < 0 ? "--%/h" : String.format(java.util.Locale.US, "%.0f%%/h", perHour));
+        }
+        if (Prefs.hudItem[6]) {
+            int low = FrameTimer.lowFpsNow();
+            parts.add("1% low " + (low < 0 ? "--" : String.valueOf(low)));
+        }
+        if (Prefs.hudItem[7]) {
+            parts.add(BatteryEstimate.overlay(Saver.isCharging(), Saver.batteryPct, Saver.drainPerHour()));
+        }
         StringBuilder sb = new StringBuilder();
-        sb.append("Ping ").append(ping < 0 ? "--" : ping + "ms");
-        sb.append("  FPS ").append(hudFps);
-        sb.append("\n").append(Saver.batteryPct < 0 ? "--" : Saver.batteryPct + "%");
-        sb.append("  ").append(String.format("%.1f", Saver.batteryTempC)).append("\u00B0C");
-        sb.append("  ").append(String.format("%d:%02d:%02d", secs / 3600, (secs / 60) % 60, secs % 60));
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) sb.append(i % 3 == 0 ? "\n" : "  "); // three per line
+            sb.append(parts.get(i));
+        }
         if (Prefs.saver && !Saver.reason.isEmpty()) sb.append("\nSaver: ").append(Saver.reason);
         hudView.setText(sb.toString());
     }

@@ -12,20 +12,34 @@ final class Saver {
     static volatile float glowScale = 1f;
     static volatile float sharpScale = 1f;
     static volatile String reason = "";
+    /** False while the heavy effects (lift dark areas, smooth edges, visibility boost, gloss, fringe) must stay off. */
+    static volatile boolean heavyOn = true;
     static volatile int batteryPct = -1;
     static volatile float batteryTempC = 0f;
 
     private static boolean charging = false;
     private static int thermal = 0;
-    private static int smartLevel = 0;
-    private static float baseline = 0f;
-    private static int lowSecs = 0, goodSecs = 0;
+    private static final SmartLevel smart = new SmartLevel();
+    private static final DrainTracker drain = new DrainTracker();
+    private static final HeavyGuard guard = new HeavyGuard();
+    private static final ThermalForecast forecast = new ThermalForecast();
+    private static PowerManager power;
+    private static int forecastTick;
+    /** Trim level from heat prediction right now (0 = none), for the bug report. */
+    static volatile int trimLevel = 0;
+    /** The phone is hot (moderate thermal status or battery at 41 C or more) or heat prediction is trimming. */
+    static volatile boolean hot = false;
     private static PowerManager.OnThermalStatusChangedListener thermalListener;
     private static BroadcastReceiver receiver;
 
     static synchronized void start(Context c) {
         stop(c);
-        smartLevel = 0; baseline = 0f; lowSecs = 0; goodSecs = 0;
+        smart.reset();
+        drain.reset();
+        guard.reset();
+        forecast.reset();
+        trimLevel = 0;
+        forecastTick = 0;
         Context app = c.getApplicationContext();
         receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ctx, Intent i) { readBattery(i); recompute(); }
@@ -34,6 +48,7 @@ final class Saver {
         if (sticky != null) readBattery(sticky);
 
         PowerManager pm = app.getSystemService(PowerManager.class);
+        power = pm;
         thermal = pm.getCurrentThermalStatus();
         thermalListener = status -> { thermal = status; recompute(); };
         pm.addThermalStatusListener(app.getMainExecutor(), thermalListener);
@@ -50,23 +65,71 @@ final class Saver {
             app.getSystemService(PowerManager.class).removeThermalStatusListener(thermalListener);
             thermalListener = null;
         }
+        guard.reset();
+        forecast.reset();
+        trimLevel = 0;
+        power = null;
+        heavyOn = true;
         glowScale = 1f;
         sharpScale = 1f;
         reason = "";
+        hot = false;
     }
 
-    /** Called once a second while the filter runs. Lowers effects when FPS falls well below normal. */
+    /** Thermal forecast trim level from heat prediction (0 = none). */
+    static synchronized void setTrim(int level) {
+        guard.setTrim(level);
+        recompute();
+    }
+
+    /**
+     * Called once a second while the filter runs. Lowers effects when FPS falls well below normal
+     * and the phone is warm (a slow game on a cool phone is not a heat problem).
+     */
     static synchronized void onFps(boolean active, int fps) {
-        if (!Prefs.smart || !active || fps <= 0) { lowSecs = 0; goodSecs = 0; return; }
-        baseline = Math.max(fps, baseline * 0.995f);
-        if (fps < baseline * 0.7f && fps < 55) { lowSecs++; goodSecs = 0; }
-        else if (fps >= baseline * 0.9f) { goodSecs++; lowSecs = 0; }
-        else { lowSecs = 0; goodSecs = 0; }
-        if (lowSecs >= 4 && smartLevel < 3) {
-            smartLevel++; lowSecs = 0; baseline = fps; recompute();
-        } else if (goodSecs >= 30 && smartLevel > 0) {
-            smartLevel--; goodSecs = 0; recompute();
+        // Battery drain is only measured while you're playing.
+        if (active) drain.sample(System.currentTimeMillis(), batteryPct, charging); else drain.reset();
+        if (!Prefs.smart) smart.clearCounters();
+        else if (smart.onSecond(active, fps, SmartLevel.isWarm(batteryTempC, thermal))) recompute();
+        updateForecast();
+        if (Prefs.saver) guard.onSecond(active, Prefs.anyHeavy(), fps); else guard.reset();
+        recompute();
+    }
+
+    /** Heat prediction: ask Android about every 10 s how close the phone is to throttling. */
+    private static void updateForecast() {
+        if (!Prefs.heatPredict || !Prefs.saver || power == null) {
+            if (trimLevel != 0) { forecast.reset(); trimLevel = 0; guard.setTrim(0); }
+            forecastTick = 0;
+            return;
         }
+        if (forecastTick++ % ThermalForecast.POLL_SECS != 0) return;
+        int level = forecast.update(headroom(power));
+        if (level != trimLevel) { trimLevel = level; guard.setTrim(level); }
+    }
+
+    /** getThermalHeadroom for the next 30 s, or NaN when this phone can't say (or on any error). */
+    static float headroom(PowerManager pm) {
+        try {
+            return pm.getThermalHeadroom(ThermalForecast.FORECAST_SECS);
+        } catch (RuntimeException e) {
+            return Float.NaN;
+        }
+    }
+
+    /** True if this phone reports thermal headroom (used by the settings screen). */
+    static boolean headroomSupported(Context c) {
+        PowerManager pm = c.getApplicationContext().getSystemService(PowerManager.class);
+        return pm != null && ThermalForecast.supported(headroom(pm));
+    }
+
+    /** Battery percent used per hour while playing, or -1 until there is enough data. */
+    static synchronized float drainPerHour() {
+        return drain.perHour();
+    }
+
+    static boolean isCharging() {
+        return charging;
     }
 
     private static void readBattery(Intent i) {
@@ -94,12 +157,20 @@ final class Saver {
             if (batteryPct <= 10) { g = 0f; s = 0f; why = "battery very low: glow and sharpen off"; }
             else if (batteryPct <= 20 && g > 0f) { g = 0f; why = "battery low: glow off"; }
         }
-        if (Prefs.smart && smartLevel > 0) {
+        if (Prefs.smart && smart.level > 0) {
             g = 0f;
-            if (smartLevel == 2) s = Math.min(s, 0.5f);
-            if (smartLevel >= 3) s = 0f;
-            if (why.isEmpty()) why = "low FPS: effects reduced (level " + smartLevel + ")";
+            if (smart.level == 2) s = Math.min(s, 0.5f);
+            if (smart.level >= 3) s = 0f;
+            if (why.isEmpty()) why = "warm and low FPS: effects reduced (level " + smart.level + ")";
         }
+        int cause = !Prefs.saver ? HeavyGuard.CAUSE_NONE
+                : heat >= PowerManager.THERMAL_STATUS_MODERATE ? HeavyGuard.CAUSE_HEAT
+                : g == 0f ? HeavyGuard.CAUSE_OTHER : HeavyGuard.CAUSE_NONE;
+        hot = heat >= PowerManager.THERMAL_STATUS_MODERATE || trimLevel >= 1;
+        guard.setSaverCause(cause);
+        heavyOn = guard.heavyOn();
+        String gr = guard.reason();
+        if (!gr.isEmpty()) why = why.isEmpty() ? gr : why + "; " + gr;
         glowScale = g;
         sharpScale = s;
         reason = why;

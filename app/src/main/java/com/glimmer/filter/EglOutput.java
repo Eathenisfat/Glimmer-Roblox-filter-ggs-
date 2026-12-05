@@ -49,6 +49,11 @@ final class EglOutput {
         EGL14.eglMakeCurrent(display, prevDraw, prevRead, context);
     }
 
+    /** After a failed draw between begin() and end(): put the screen surface back so later frames go to the screen. */
+    void restore() {
+        if (display != null && prevDraw != null) EGL14.eglMakeCurrent(display, prevDraw, prevRead, context);
+    }
+
     void release() {
         if (surface != null && display != null) {
             EGL14.eglDestroySurface(display, surface);

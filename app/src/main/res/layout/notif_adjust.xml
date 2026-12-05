@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingTop="4dp"
+    android:paddingBottom="2dp">
+
+    <TextView
+        android:id="@+id/notif_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:singleLine="true"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+        android:text="Glimmer is running" />
+
+    <TextView
+        android:id="@+id/notif_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Line2"
+        android:text="" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/notif_prev"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="&#9664; Preset" />
+
+        <Button
+            android:id="@+id/notif_next"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Preset &#9654;" />
+
+        <Button
+            android:id="@+id/notif_dim"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Bright &#8722;" />
+
+        <Button
+            android:id="@+id/notif_bright"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Bright +" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/notif_contrast_dn"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Contrast &#8722;" />
+
+        <Button
+            android:id="@+id/notif_contrast_up"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Contrast +" />
+
+        <Button
+            android:id="@+id/notif_warm_dn"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Warmth &#8722;" />
+
+        <Button
+            android:id="@+id/notif_warm_up"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Warmth +" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/notif_saver"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Saver" />
+
+        <Button
+            android:id="@+id/notif_hud"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Stats" />
+
+        <Button
+            android:id="@+id/notif_profile"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_margin="2dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="2dp"
+            android:paddingRight="2dp"
+            android:singleLine="true"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:text="Profile &#9654;" />
+    </LinearLayout>
+
+</LinearLayout>
