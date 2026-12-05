@@ -4,7 +4,7 @@ A picture filter for Roblox on Android made by claude. Glimmer makes the game lo
 
 It only changes what you see on your screen. It never touches the game itself, so it is **not a mod or an exploit** and doesn't fake your device type. Because it works on the finished picture, it can't add real shadows or reflections.
 
-> **Status: test version (v0.6.0).** It hasn't been tested on a phone yet, so expect bugs.
+> **Status: test version (v1.0.0).** It hasn't been tested on a phone yet, so expect bugs.
 
 ## What you need
 
@@ -70,11 +70,15 @@ A guide opens the first time you launch the app. In short:
 - Battery cost per effect (new in 1.0): Compares battery drain in games with each effect on and off and shows a rough "+N% battery per hour" per effect. Needs about 3 hours of play off the charger first. Off by default.
 - Remember Wi-Fi networks (new in 1.0): Keeps lag check results per Wi-Fi network and shows "This network: laggy in 3 of 5 checks" in the result. When you turn it on you choose how networks are told apart: A) with the Location permission (the exact network), or B) without any new permission (by router address; networks with the same router address may be mixed up). Only a scrambled code of the network is stored. "Clear Wi-Fi history" forgets everything. Off by default.
 
+<<<<<<< Updated upstream
 **Look and safety** (new in 1.0)
 - Blind test: find my look (Advanced settings > Fine tune): pick the better of two unnamed looks on the Preview 6 times ("Can't tell" is fine too). Glimmer narrows down brightness, contrast, warmth, color and sharpness and offers to save the result as one of your presets. Your current look doesn't change unless you choose it, and you can cancel any time. Nothing runs unless you tap it.
 - Crash-safe mode (Help; **on** by default): if Glimmer crashed last time, the next time you open it asks "Glimmer stopped unexpectedly last time. Turn off the smart features and v1.0 features to be safe?" with [Turn off] and [Keep my settings]. It never changes anything without asking. Color-blind help and Visibility boost are left as they are (an accessibility need).
 
 All of this only changes the picture on your screen or measures your phone and network; it never reads or touches Roblox's game (only the screen picture and which app is in front). Untested on a real phone as of v1.0.0.
+=======
+All of this only changes or measures what's on your screen; Glimmer never touches Roblox. Untested on a real phone as of v1.0.0.
+>>>>>>> Stashed changes
 
 **After you play**
 - FPS, ping and temperature graphs for your last 10 sessions (plus 1% low, hitches, pacing, a frame-time graph and battery drain if you turned on stutter details and played long enough)
