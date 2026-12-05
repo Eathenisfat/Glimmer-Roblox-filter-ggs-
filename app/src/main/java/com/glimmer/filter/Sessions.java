@@ -21,6 +21,15 @@ final class Sessions {
     private static final int POINTS = 300;
     /** Stop recording after 4 hours so memory stays small. */
     private static final int MAX_SAMPLES = 4 * 3600;
+    /**
+     * One background thread for session saves and the v1.0 data files (heat.json, battery-cost.json), so two
+     * quick session ends are written in the order they happened, and file reads stay off the main thread.
+     */
+    static final java.util.concurrent.ExecutorService IO = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "glimmer-session");
+        t.setDaemon(true);
+        return t;
+    });
 
     static final class Session {
         long startMs;
@@ -39,6 +48,8 @@ final class Sessions {
         float[] worstMs = new float[0]; // slowest frame of each second, in ms
         /** Average battery drain in % per hour, -1 = unknown (or it was charging). */
         float drain = -1;
+        /** Stutter cause guess {hitches, secs, hw0..hw4, sw0..sw4}, or null (off, or older sessions). */
+        int[] cause;
 
         boolean hasFrames() { return low1 >= 0 && hitches >= 0 && worstMs.length > 0; }
     }
@@ -50,8 +61,19 @@ final class Sessions {
     private static long startMs;
     private static float lastDrain = -1;
     private static boolean chargedDuring;
+    /** Stutter cause guess for this session; null unless "Guess stutter causes" was on. */
+    private static StutterCause cause;
+    private static long lastHitches;
+    /** Battery cost per effect: seconds each effect was on, and seconds counted. Null unless the feature was on. */
+    private static int[] effectOnSecs;
+    private static int effectSecs;
 
-    static synchronized void begin() {
+    static synchronized void begin(Context c) {
+        cause = null;
+        lastHitches = 0;
+        effectOnSecs = null;
+        effectSecs = 0;
+        HeatPrintFile.sessionStart(c);
         fpsNow.clear();
         pingNow.clear();
         tempNow.clear();
@@ -73,6 +95,24 @@ final class Sessions {
         fpsNow.add(fps);
         pingNow.add(ping);
         tempNow.add(tempC > 0 ? Math.round(tempC * 10) : -1);
+        if (Prefs.batteryCost) {
+            boolean[] m = EffectCostFile.maskNow();
+            if (effectOnSecs == null) effectOnSecs = new int[EffectCost.COUNT];
+            for (int i = 0; i < m.length && i < effectOnSecs.length; i++) if (m[i]) effectOnSecs[i]++;
+            effectSecs++;
+        }
+    }
+
+    /**
+     * Once a second while playing with "Guess stutter causes" on: the frame timer's total hitch count and
+     * what was going on (see PlayContext). The hitches since the last call are counted against those conditions.
+     */
+    static synchronized void noteCause(long hitchesTotal, boolean[] cond) {
+        if (startMs == 0) return;
+        long d = hitchesTotal - lastHitches;
+        lastHitches = hitchesTotal;
+        if (cause == null) { cause = new StutterCause(); d = 0; } // first second: no baseline yet
+        cause.onSecond((int) Math.max(0, Math.min(d, 10_000)), cond);
     }
 
     /** The filter stopped: save the session if it was at least 20 seconds of play. */
@@ -81,7 +121,16 @@ final class Sessions {
         synchronized (Sessions.class) {
             if (startMs == 0) return;
             int n = fpsNow.size();
-            if (n < 20) { startMs = 0; return; }
+            if (n < 20) {
+                startMs = 0;
+                // Too short to save as a session, but the heat minutes it added must still reach heat.json.
+                final String shortHeat = HeatPrintFile.snapshotJson();
+                if (shortHeat != null) {
+                    final Context app = c.getApplicationContext();
+                    IO.execute(() -> HeatPrintFile.write(app, shortHeat));
+                }
+                return;
+            }
             s = new Session();
             s.startMs = startMs;
             s.secs = n;
@@ -106,14 +155,32 @@ final class Sessions {
                 s.jitter = fr.jitter;
                 s.worstMs = FrameStats.shrinkMax(fr.worstMs, POINTS);
             }
+            if (cause != null && cause.secs > 0) s.cause = cause.toArray();
             startMs = 0;
         }
         final Session done = s;
         final Context app = c.getApplicationContext();
-        new Thread(() -> {
+        final String heatJson = HeatPrintFile.snapshotJson();
+        final EffectCost.Sample costSample = costSample(done);
+        IO.execute(() -> {
+            HeatPrintFile.write(app, heatJson);
+            if (costSample != null) EffectCostFile.append(app, costSample);
             prepend(app, done);
             DebugLog.log("Session saved: " + done.secs + "s, avg FPS " + Math.round(done.avgFps));
-        }, "glimmer-session").start();
+        });
+    }
+
+    /** Battery cost sample for a finished session, or null when the feature is off or the drain isn't usable. */
+    private static synchronized EffectCost.Sample costSample(Session s) {
+        int[] on = effectOnSecs;
+        int n = effectSecs;
+        effectOnSecs = null;
+        effectSecs = 0;
+        if (!Prefs.batteryCost || on == null || n <= 0) return null;
+        if (!(s.drain >= 0) || !BatteryEstimate.showForSession(s.drain, s.secs)) return null;
+        float[] frac = new float[EffectCost.COUNT];
+        for (int i = 0; i < frac.length; i++) frac[i] = on[i] / (float) n;
+        return new EffectCost.Sample(s.secs / 3600f, s.drain, frac);
     }
 
     /**
@@ -187,6 +254,12 @@ final class Sessions {
                     s.worstMs = floats(w);
                 }
                 s.drain = (float) o.optDouble("drain", -1);
+                JSONArray ca = o.optJSONArray("cause"); // v1.0, absent in older sessions
+                if (ca != null && ca.length() == 2 + 2 * StutterCause.N) {
+                    int[] v = new int[ca.length()];
+                    for (int k = 0; k < v.length; k++) v[k] = Math.max(0, ca.optInt(k, 0));
+                    s.cause = v;
+                }
                 out.add(s);
             }
         } catch (Exception e) {
@@ -215,9 +288,14 @@ final class Sessions {
                             .put("jitter", Math.round(s.jitter * 1000) / 1000.0).put("worstMs", w);
                 }
                 if (s.drain >= 0) o.put("drain", Math.round(s.drain * 10) / 10.0);
+                if (s.cause != null) {
+                    JSONArray ca = new JSONArray();
+                    for (int v : s.cause) ca.put(v);
+                    o.put("cause", ca);
+                }
                 a.put(o);
             }
-            Files.write(file(c).toPath(), a.toString().getBytes(StandardCharsets.UTF_8));
+            writeAtomic(file(c), a.toString().getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             DebugLog.log("Couldn't save sessions: " + e);
         }
@@ -227,6 +305,25 @@ final class Sessions {
         float[] out = new float[a.length()];
         for (int i = 0; i < out.length; i++) out[i] = (float) a.getDouble(i);
         return out;
+    }
+
+    /**
+     * Writes {@code data} to a temp file next to {@code f}, syncs it, then renames it over {@code f}, so a crash
+     * mid-write leaves either the old file or the new one, never a half-written one.
+     */
+    static void writeAtomic(File f, byte[] data) throws java.io.IOException {
+        File tmp = new File(f.getPath() + ".tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+            out.write(data);
+            out.getFD().sync();
+        }
+        try {
+            Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.io.IOException | RuntimeException e) {
+            tmp.delete();
+            throw e;
+        }
     }
 
     static void clear(Context c) {

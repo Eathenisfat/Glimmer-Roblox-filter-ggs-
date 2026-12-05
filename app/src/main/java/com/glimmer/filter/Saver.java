@@ -27,6 +27,8 @@ final class Saver {
     private static int forecastTick;
     /** Trim level from heat prediction right now (0 = none), for the bug report. */
     static volatile int trimLevel = 0;
+    /** The phone is hot (moderate thermal status or battery at 41 C or more) or heat prediction is trimming. */
+    static volatile boolean hot = false;
     private static PowerManager.OnThermalStatusChangedListener thermalListener;
     private static BroadcastReceiver receiver;
 
@@ -71,6 +73,7 @@ final class Saver {
         glowScale = 1f;
         sharpScale = 1f;
         reason = "";
+        hot = false;
     }
 
     /** Thermal forecast trim level from heat prediction (0 = none). */
@@ -163,6 +166,7 @@ final class Saver {
         int cause = !Prefs.saver ? HeavyGuard.CAUSE_NONE
                 : heat >= PowerManager.THERMAL_STATUS_MODERATE ? HeavyGuard.CAUSE_HEAT
                 : g == 0f ? HeavyGuard.CAUSE_OTHER : HeavyGuard.CAUSE_NONE;
+        hot = heat >= PowerManager.THERMAL_STATUS_MODERATE || trimLevel >= 1;
         guard.setSaverCause(cause);
         heavyOn = guard.heavyOn();
         String gr = guard.reason();

@@ -41,6 +41,12 @@ final class BugReport {
                 .append(", batteryLeftItem ").append(Prefs.hudItem[7])
                 .append(", heatPrediction ").append(Prefs.heatPredict)
                 .append(" (trim level ").append(Saver.trimLevel).append(')')
+                .append("\nv1.0: crashSafe ").append(Prefs.crashSafe ? "on" : "off")
+                .append(", heatPrint ").append(Prefs.heatPrint)
+                .append(", stutterCause ").append(Prefs.stutterCause)
+                .append(", batteryCost ").append(Prefs.batteryCost)
+                .append(", motionSharp ").append(Prefs.motionSharp).append('/').append(Prefs.motionSharpAmt)
+                .append(", wifiMemory ").append(Prefs.wifiMemory).append(" (mode ").append(Prefs.wifiMode).append(')')
                 .append("\nLast lag check: ").append(LagCheck.lastHeadline.isEmpty() ? "(none)" : LagCheck.lastHeadline)
                 .append("\nSaver line: ").append(Saver.reason.isEmpty() ? "(none)" : Saver.reason)
                 .append(", heavy effects ").append(Saver.heavyOn ? "on" : "OFF").append('\n');

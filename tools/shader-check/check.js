@@ -90,6 +90,9 @@ function javaData() {
   const NEUTRAL_SLIDERS = list[0].p; // "Off"
   const SM0 = { local: 0, fxaa: 0, vis: 0, lut: 0, cb: 0, look: 0, mode: 0 };
   const sm = (o) => Object.assign({}, SM0, o);
+  // v1.0 "Sharpen less while moving" scales uSharpen on the CPU: only the sharpen value differs.
+  const CRISP = list.find(p => p.name === 'Crisp').p;
+  const sharpOnly = (amt) => NEUTRAL_SLIDERS.map((v, i) => (i === 0 ? amt : v));
   const looks = [{ name: 'Original (no filter)', raw: true }, { name: 'Plain program: Off', legacy: true }]
     .concat(list.map(p => ({ name: p.name, s: p.p, f: FX0 })))
     .concat([
@@ -113,10 +116,14 @@ function javaData() {
       { name: 'Color-blind: Deuteranopia', sm: sm({ cb: 1, mode: 2 }) },
       { name: 'Color-blind: Tritanopia', sm: sm({ cb: 1, mode: 3 }) },
       { name: 'Black LUT but strength 0', sm: sm({ lut: 0, look: 1, blackLut: true }) },
-      { name: 'Smart: all on', s: list[0].p, sm: sm({ local: 0.5, fxaa: 1, vis: 0.5, lut: 0.7, look: 1, cb: 1, mode: 2 }) }
+      { name: 'Smart: all on', s: list[0].p, sm: sm({ local: 0.5, fxaa: 1, vis: 0.5, lut: 0.7, look: 1, cb: 1, mode: 2 }) },
+      { name: 'Sharpen: Crisp amount', s: sharpOnly(CRISP[0]) },
+      { name: 'Sharpen scaled for motion (35%)', s: sharpOnly(0.35 * CRISP[0]) },
+      { name: 'Plain program: Sharpen Crisp', s: sharpOnly(CRISP[0]), plain: true },
+      { name: 'Plain program: Sharpen scaled for motion (35%)', s: sharpOnly(0.35 * CRISP[0]), plain: true }
     ]).map(l => {
       if (l.raw || l.legacy) return { name: l.name, s: NEUTRAL_SLIDERS, f: FX0, sm: SM0, legacy: !!l.legacy };
-      return { name: l.name, s: l.s || NEUTRAL_SLIDERS, f: l.f || FX0, sm: l.sm || SM0 };
+      return { name: l.name, s: l.s || NEUTRAL_SLIDERS, f: l.f || FX0, sm: l.sm || SM0, legacy: !!l.plain };
     });
 
   const browser = await chromium.launch({
@@ -315,6 +322,12 @@ function javaData() {
     m.cbGreen = cbN.map(n => meanAbs(P(n), off, ...GREEN));
     m.cbBlue = cbN.map(n => meanAbs(P(n), off, ...BLUE));
     m.allOnVsOff = meanAbs(P('Smart: all on'), off, 0, 0, W, H);
+    // Sharpen less while moving: 35% of Crisp's sharpening, in both programs.
+    const plainOff = P('Plain program: Off');
+    m.sharpFull = meanAbs(P('Sharpen: Crisp amount'), off, 0, 0, W, H);
+    m.sharpScaled = meanAbs(P('Sharpen scaled for motion (35%)'), off, 0, 0, W, H);
+    m.sharpFullPlain = meanAbs(P('Plain program: Sharpen Crisp'), plainOff, 0, 0, W, H);
+    m.sharpScaledPlain = meanAbs(P('Plain program: Sharpen scaled for motion (35%)'), plainOff, 0, 0, W, H);
     // Probe: draw the scene into 32 x 18 and compare its average with the scene's average.
     g.useProgram(progP); g.viewport(0, 0, 32, 18);
     g.uniform1i(g.getUniformLocation(progP, 'uTex'), 0);
@@ -391,6 +404,11 @@ function javaData() {
   check(m.cbBlue[2] > 3, 'color-blind help (tritanopia) changes the blue block (' + f1(m.cbBlue[2]) + ').', 'tritanopia did not change blue (' + f1(m.cbBlue[2]) + ')');
   check(m.allOnVsOff > 2, 'all smart picture effects together draw a changed picture.', 'all smart effects together did nothing');
 
+  check(m.sharpScaled > 0 && m.sharpScaled < m.sharpFull && m.sharpScaledPlain > 0 && m.sharpScaledPlain < m.sharpFullPlain,
+    'sharpen scaled for motion (35%) still sharpens, but less than full (smart ' + f1(m.sharpScaled) + ' < ' + f1(m.sharpFull)
+      + ', plain ' + f1(m.sharpScaledPlain) + ' < ' + f1(m.sharpFullPlain) + ').',
+    'sharpen scaled for motion is wrong: smart ' + f1(m.sharpScaled) + ' vs ' + f1(m.sharpFull) + ', plain '
+      + f1(m.sharpScaledPlain) + ' vs ' + f1(m.sharpFullPlain));
   check(m.plainOff === 0, 'plain (v0.5.0) shader variant compiles and gives the identical picture with everything off.',
     'plain shader variant changes the picture with everything off (' + m.plainOff + ')');
   check(Math.abs(m.probeMean - m.sceneMean) < 6, 'scene probe shader compiles and its 32x18 picture averages like the scene (' + f1(m.probeMean) + ' vs ' + f1(m.sceneMean) + ').',

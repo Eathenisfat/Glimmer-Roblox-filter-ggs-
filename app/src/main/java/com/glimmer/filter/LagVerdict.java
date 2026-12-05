@@ -54,6 +54,10 @@ final class LagVerdict {
         String headline = "", tryText = "", noFacts = "";
         int severity;
         final List<Fact> facts = new ArrayList<>();
+        /** "Remember Wi-Fi networks" line ("" when off or not on Wi-Fi). Never holds a name or address. */
+        String spotLine = "";
+        /** The network name was wanted but not available (Location off), so the router address was used. */
+        boolean spotFallback;
     }
 
     static final String FOOTNOTE = "Measured just now. Results change from minute to minute. "

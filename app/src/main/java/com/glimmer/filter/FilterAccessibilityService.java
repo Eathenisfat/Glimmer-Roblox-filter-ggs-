@@ -55,6 +55,8 @@ public class FilterAccessibilityService extends AccessibilityService {
     private int hudLastFrames;
     private int hudFps;
     private long playedMs;
+    /** Built only while "Guess stutter causes" is on. */
+    private PlayContext playContext;
     private final Runnable hudTick = new Runnable() {
         @Override public void run() {
             if (hudView == null) return;
@@ -235,7 +237,7 @@ public class FilterAccessibilityService extends AccessibilityService {
             wm.addView(glView, params);
             playedMs = 0;
             GlRenderer.shotRequested = false; // forget any request left from a previous session
-            Sessions.begin();
+            Sessions.begin(this);
             addHud();
             addControls();
             main.removeCallbacks(poll);
@@ -406,7 +408,13 @@ public class FilterAccessibilityService extends AccessibilityService {
         if (robloxInFront && !shadeOpen) {
             Sessions.sample(hudFps, Pinger.lastMs, Saver.batteryTempC);
             Sessions.noteBattery(Saver.drainPerHour(), Saver.isCharging());
+            if (Prefs.heatPrint) HeatPrintFile.onSecond(this, Saver.batteryTempC, Saver.isCharging());
+            if (Prefs.stutterCause && FrameTimer.on()) {
+                if (playContext == null) playContext = new PlayContext(this);
+                Sessions.noteCause(FrameTimer.hitchesNow(), playContext.now());
+            }
         }
+        if (!Prefs.stutterCause) playContext = null;
 
         boolean show = robloxInFront && !shadeOpen && Prefs.hud && anyHudItem();
         if (hudParams != null && (hudParams.alpha > 0f) != show) updateHudVisibility();
