@@ -2,9 +2,13 @@ package com.glimmer.filter;
 
 import android.content.Context;
 import android.net.ConnectivityManager;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.RouteInfo;
 import android.net.TransportInfo;
 import android.net.wifi.WifiInfo;
@@ -17,13 +21,18 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The "Run lag check" measurements: Wi-Fi signal, then TCP-connect round trips to your router, to
  * public DNS (1.1.1.1 and 8.8.8.8) and to www.roblox.com. Runs on its own thread, takes about 15 seconds,
  * can be cancelled, and never throws. Only connects (no data is sent); nothing is saved except the
- * headline of the last result for the bug report. Addresses and Wi-Fi names are never logged.
+ * headline of the last result for the bug report and, only when "Remember Wi-Fi networks" is on, a
+ * salted hash of the network with the result. Addresses and Wi-Fi names are never logged or saved.
  */
 final class LagCheck {
     interface Listener {
@@ -111,9 +120,23 @@ final class LagCheck {
         }
         in.onWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
 
+        String spotId = null;
+        boolean spotByName = false, spotFallback = false;
         if (in.onWifi) {
             step(l, 0);
             readWifi(in, caps);
+            // "Remember Wi-Fi networks": only when it is on. The id never leaves this method unhashed.
+            if (Prefs.wifiMemory) {
+                if (Prefs.wifiMode == 1) {
+                    String ssid = locationGranted() ? ssidNow(cm, net) : null;
+                    if (ssid != null) { spotId = "s:" + ssid; spotByName = true; }
+                    else spotFallback = true;
+                }
+                if (spotId == null) {
+                    String rid = routerIdNow(cm.getLinkProperties(net));
+                    if (rid != null) spotId = "r:" + rid;
+                }
+            }
             // Re-read the signal a few times over 1.5 s and keep the median (it jumps around).
             int[] rssi = new int[3];
             int n = 0;
@@ -169,7 +192,79 @@ final class LagCheck {
         }
 
         if (cancelled) return null;
-        return LagVerdict.evaluate(in);
+        LagVerdict.Result r = LagVerdict.evaluate(in);
+        if (spotId != null && Prefs.wifiMemory) {
+            String hash = WifiSpots.hash(Prefs.wifiSalt(app), spotId);
+            spotId = null;
+            r.spotLine = WifiSpotsFile.record(app, hash, r.severity == LagVerdict.BAD);
+            r.spotFallback = spotFallback;
+            DebugLog.log("Wi-Fi memory: recorded (" + (spotByName ? "location" : "router") + ")");
+        }
+        return r;
+    }
+
+    // ---- Wi-Fi spot memory (only when "Remember Wi-Fi networks" is on) ----
+
+    private boolean locationGranted() {
+        return app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * The Wi-Fi name of the active network, without quotes, or null (Location off, no permission, no answer
+     * within 2 s). Android only shares it through a callback that asks for location info.
+     */
+    private static String ssidNow(ConnectivityManager cm, Network net) throws InterruptedException {
+        final String[] out = new String[1];
+        final CountDownLatch got = new CountDownLatch(1);
+        ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback(
+                ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
+            @Override
+            public void onCapabilitiesChanged(Network n, NetworkCapabilities nc) {
+                if (net != null && !net.equals(n)) return;
+                TransportInfo ti = nc.getTransportInfo();
+                if (!(ti instanceof WifiInfo)) return;
+                out[0] = ((WifiInfo) ti).getSSID();
+                got.countDown();
+            }
+        };
+        boolean registered = false;
+        try {
+            cm.registerNetworkCallback(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), cb);
+            registered = true;
+            got.await(2, TimeUnit.SECONDS);
+        } catch (RuntimeException e) {
+            return null;
+        } finally {
+            if (registered) {
+                try { cm.unregisterNetworkCallback(cb); } catch (RuntimeException ignored) {}
+            }
+        }
+        String s = out[0];
+        if (s == null) return null;
+        if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) s = s.substring(1, s.length() - 1);
+        if (s.isEmpty() || s.equals(WifiManager.UNKNOWN_SSID) || s.equals("<unknown ssid>")) return null;
+        return s;
+    }
+
+    /** Router address, its prefix length and the DNS servers, or null when there is nothing to tell by. */
+    private static String routerIdNow(LinkProperties lp) {
+        if (lp == null) return null;
+        try {
+            InetAddress gw = gateway(lp);
+            int prefix = 0;
+            if (gw != null) {
+                for (LinkAddress la : lp.getLinkAddresses()) {
+                    if (la.getAddress().getClass() == gw.getClass()) { prefix = la.getPrefixLength(); break; }
+                }
+            }
+            List<String> dns = new ArrayList<>();
+            for (InetAddress a : lp.getDnsServers()) dns.add(a.getHostAddress());
+            if (gw == null && dns.isEmpty()) return null;
+            return WifiSpots.routerId(gw == null ? null : gw.getHostAddress(), prefix, dns);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private boolean late(long t0) {

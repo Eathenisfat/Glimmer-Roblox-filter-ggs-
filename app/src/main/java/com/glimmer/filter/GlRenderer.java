@@ -272,6 +272,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     private final AutoExposure autoExp = new AutoExposure();
     private final SceneLook sceneLook = new SceneLook();
     private final LocalMap localMap = new LocalMap();
+    /** v1.0 "Sharpen less while moving": scale for the Sharpen value (exactly 1 when off). */
+    private final MotionSharp motion = new MotionSharp();
     private final float[] probeLuma = new float[SceneStats.COUNT];
     private final byte[] probeBytes = new byte[SceneStats.COUNT * 4];
     private final ByteBuffer probeBuf = ByteBuffer.allocateDirect(SceneStats.COUNT * 4).order(ByteOrder.nativeOrder());
@@ -328,6 +330,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         lutUploaded = 0;
         probeProg = 0; probeFbo[0] = 0; probeFbo[1] = 0; probeTex[0] = 0; probeTex[1] = 0; probeHavePrev = false;
         probeDead = false; probeWasOn = false; mapDirty = false;
+        motion.reset();
 
         int[] tex = new int[1];
         GLES20.glGenTextures(1, tex, 0);
@@ -446,6 +449,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
             eff[0] *= Saver.sharpScale;
             eff[4] *= Saver.glowScale;
         }
+        // Sharpen less while moving (CPU only; the scale is exactly 1 when the switch is off).
+        if (!neutral && Prefs.motionSharp) eff[0] *= motion.scale();
         v = eff;
 
         // Extra effects (all post-processing on the picture; nothing touches Roblox itself).
@@ -520,9 +525,10 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     // ---- Scene probe ----
 
     /**
-     * Every ~6th frame, and only while auto brightness, lift dark areas or auto look is on: measures the
-     * screen in a tiny offscreen pass and updates the pure Java controllers. Never throws: if anything
-     * fails the probe is switched off for good (those features then simply do nothing).
+     * Every ~6th frame, and only while auto brightness, lift dark areas, auto look or sharpen less while
+     * moving is on: measures the screen in a tiny offscreen pass and updates the pure Java controllers.
+     * Never throws: if anything fails the probe is switched off for good (those features then simply do
+     * nothing).
      */
     private void updateProbe() {
         // Off, or on at strength 0: no offsets may stay frozen on the picture.
@@ -530,8 +536,11 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         if (!Prefs.autoLook) sceneLook.reset();
         boolean wantMap = Prefs.localContrast && Prefs.localContrastAmt > 0 && (!Prefs.saver || Saver.heavyOn);
         if (!wantMap && mapDirty) { localMap.reset(); mapDirty = false; }
+        // Sharpen less while moving: only when on, with strength > 0 and some Sharpen to scale.
+        boolean wantMotion = Prefs.motionSharp && Prefs.motionSharpAmt > 0 && Prefs.values[0] > 0f;
+        if (!wantMotion) motion.reset();
         boolean need = !probeDead && ((Prefs.autoExposure && Prefs.autoExposureAmt > 0)
-                || (Prefs.autoLook && Prefs.autoLookAmt > 0) || wantMap);
+                || (Prefs.autoLook && Prefs.autoLookAmt > 0) || wantMap || wantMotion);
         if (!need) { probeWasOn = false; return; }
         if (!probeWasOn) { probeWasOn = true; probeFrame = 0; lastProbeNs = 0; probeHavePrev = false; }
         if (probeFrame++ % 6 != 0) return;
@@ -544,6 +553,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
             if (st == null) return;
             if (Prefs.autoExposure) autoExp.update(st.brightness, st.contrast, dt, Prefs.autoExposureAmt / 100f);
             if (Prefs.autoLook) sceneLook.update(st, dt);
+            if (wantMotion) motion.update(probeLuma, dt, Prefs.motionSharpAmt / 100f);
             if (wantMap) {
                 localMap.update(probeLuma, dt);
                 localMap.toBytes(mapBytes);
@@ -559,12 +569,13 @@ final class GlRenderer implements GLSurfaceView.Renderer {
 
     private void killProbe(String why) {
         probeDead = true;
-        DebugLog.log("Smart picture: " + why + ". Auto brightness, lift dark areas and auto look are switched off for this run.");
+        DebugLog.log("Smart picture: " + why + ". Auto brightness, lift dark areas, auto look and sharpen less while moving are switched off for this run.");
         try { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0); } catch (RuntimeException ignored) {}
         GLES20.glViewport(0, 0, width, height);
         autoExp.reset();
         sceneLook.reset();
         localMap.reset();
+        motion.reset();
         try { updateTexture(1, mapTex, LocalMap.W, LocalMap.H, GLES20.GL_LUMINANCE, flatMap()); } catch (RuntimeException ignored) {}
     }
 

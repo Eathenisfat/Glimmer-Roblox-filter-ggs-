@@ -20,7 +20,8 @@ import javax.microedition.khronos.opengles.GL10;
 /** Shows a sample scene: normal on the left, with the current filter on the right. */
 final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
-    private static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f};
+    /** No filter. Passed as the left side of {@link #setAB} it means "the original picture". */
+    static final float[] NEUTRAL = {0f, 1f, 1f, 0f, 0f, 0f, 1f, 0f, 0f};
     private static final float[] NEUTRAL_FX = new float[Effects.COUNT];
     // Flips Y because bitmaps are uploaded top row first.
     private static final float[] FLIP = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
@@ -37,6 +38,19 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
     private final float[] smart = new float[SmartFx.COUNT];
     private final float[] cbMat = new float[9];
     private int width = 1, height = 1;
+    /** Blind test pair, or null for the normal view. Replaced as a whole so the GL thread never sees half an update. */
+    private volatile AB ab;
+
+    private static final class AB {
+        final float[] left, right;
+        final boolean leftPlain;
+
+        AB(float[] left, float[] right, boolean leftPlain) {
+            this.left = left;
+            this.right = right;
+            this.leftPlain = leftPlain;
+        }
+    }
 
     PreviewView(Context c) {
         super(c);
@@ -83,6 +97,17 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         requestRender();
     }
 
+    /**
+     * Blind test view: the left half drawn with {@code left9}, the right half with {@code right9} (shader
+     * values). Extra effects and smart picture are the same on both sides; {@link #NEUTRAL} on the left
+     * means the plain original. Either one null goes back to the normal original | filtered view.
+     * Never changes the saved settings. Safe to call from the UI thread.
+     */
+    void setAB(float[] left9, float[] right9) {
+        ab = left9 == null || right9 == null ? null : new AB(left9.clone(), right9.clone(), left9 == NEUTRAL);
+        requestRender();
+    }
+
     @Override
     public void onSurfaceChanged(GL10 gl, int w, int h) {
         width = Math.max(2, w);
@@ -103,10 +128,12 @@ final class PreviewView extends GLSurfaceView implements GLSurfaceView.Renderer 
         GLES20.glClearColor(0.08f, 0.08f, 0.1f, 1f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         int half = (width - 4) / 2;
+        AB pair = ab;
         GLES20.glViewport(0, 0, half, height);
-        draw(NEUTRAL, false);
+        if (pair == null) draw(NEUTRAL, false);
+        else draw(pair.left, !pair.leftPlain);
         GLES20.glViewport(width - half, 0, half, height);
-        draw(Prefs.values, true);
+        draw(pair == null ? Prefs.values : pair.right, true);
     }
 
     /** A brightness map of the sample picture for "Lift dark areas" (the real one comes from the screen). */

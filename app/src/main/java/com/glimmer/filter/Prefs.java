@@ -81,6 +81,16 @@ final class Prefs {
     // Performance and network (off by default).
     static volatile boolean stutterOn = false;
     static volatile boolean heatPredict = false;
+    // v1.0 features. All off by default, except Crash-safe mode (it only acts after a crash, and always asks).
+    static volatile boolean crashSafe = true;      // F16
+    static volatile boolean heatPrint = false;     // F1 Heat fingerprint
+    static volatile boolean stutterCause = false;  // F2 Guess stutter causes (needs stutterOn)
+    static volatile boolean batteryCost = false;   // F8 Battery cost per effect
+    static volatile boolean motionSharp = false;   // F5 Sharpen less while moving
+    static volatile int motionSharpAmt = 60;       // F5 strength 0..100
+    static volatile boolean wifiMemory = false;    // F13 Remember Wi-Fi networks
+    /** F13: 0 = not chosen yet, 1 = network name (Location permission), 2 = router address. */
+    static volatile int wifiMode = 0;
 
     /**
      * Frame timing is recorded only when "Record stutter details" is on (the "1% low FPS" overlay item turns
@@ -171,6 +181,19 @@ final class Prefs {
             s.edit().putBoolean("stutterOn", true).apply();
         }
         heatPredict = s.getBoolean("heatPredict", false);
+        crashSafe = s.getBoolean("crashSafe", true);
+        heatPrint = s.getBoolean("heatPrint", false);
+        stutterCause = s.getBoolean("stutterCause", false);
+        if (stutterCause && !stutterOn) {
+            // Stutter causes are worked out from frame timing, so they need stutter details on.
+            stutterOn = true;
+            s.edit().putBoolean("stutterOn", true).apply();
+        }
+        batteryCost = s.getBoolean("batteryCost", false);
+        motionSharp = s.getBoolean("motionSharp", false);
+        motionSharpAmt = pct(s.getInt("motionSharpAmt", 60));
+        wifiMemory = s.getBoolean("wifiMemory", false);
+        wifiMode = Math.max(0, Math.min(2, s.getInt("wifiMode", 0)));
     }
 
     private static int pct(int v) {
@@ -224,6 +247,8 @@ final class Prefs {
             case "colorBlindMode": v = Math.max(0, Math.min(3, v)); colorBlindMode = v; break;
             case "colorBlindAmt": v = pct(v); colorBlindAmt = v; break;
             case "visibilityAmt": v = pct(v); visibilityAmt = v; break;
+            case "motionSharpAmt": v = pct(v); motionSharpAmt = v; break;
+            case "wifiMode": v = Math.max(0, Math.min(2, v)); wifiMode = v; break;
             default: return;
         }
         sp(c).edit().putInt(key, v).apply();
@@ -246,6 +271,12 @@ final class Prefs {
             case "visibilityBoost": visibilityBoost = v; break;
             case "stutterOn": stutterOn = v; break;
             case "heatPredict": heatPredict = v; break;
+            case "crashSafe": crashSafe = v; break;
+            case "heatPrint": heatPrint = v; break;
+            case "stutterCause": stutterCause = v; break;
+            case "batteryCost": batteryCost = v; break;
+            case "motionSharp": motionSharp = v; break;
+            case "wifiMemory": wifiMemory = v; break;
             default:
                 if (!key.startsWith("hudItem")) return;
                 hudItem[Integer.parseInt(key.substring(7))] = v;
@@ -460,6 +491,38 @@ final class Prefs {
     static long lastUpdateCheck(Context c) { return sp(c).getLong("lastUpdateCheck", 0L); }
 
     static void setLastUpdateCheck(Context c, long ms) { sp(c).edit().putLong("lastUpdateCheck", ms).apply(); }
+
+    // ---- Crash-safe mode (F16): newest app-exit timestamp already looked at. ----
+
+    /** -1 if never stored (first run of v1.0). */
+    static long lastExitSeenMs(Context c) { return sp(c).getLong("lastExitSeenMs", -1L); }
+
+    static void setLastExitSeenMs(Context c, long ms) { sp(c).edit().putLong("lastExitSeenMs", ms).apply(); }
+
+    // ---- Wi-Fi memory (F13): random per-install salt for the network codes. ----
+
+    /** The salt (32 hex chars), made on first use. Never logged or put in bug reports. */
+    static synchronized String wifiSalt(Context c) {
+        String s = sp(c).getString("wifiSalt", null);
+        if (s == null || s.length() != 32) {
+            s = newSaltHex();
+            sp(c).edit().putString("wifiSalt", s).apply();
+        }
+        return s;
+    }
+
+    /** Replaces the salt, so old network codes can never be matched again (used by Clear Wi-Fi history). */
+    static synchronized void newWifiSalt(Context c) {
+        sp(c).edit().putString("wifiSalt", newSaltHex()).apply();
+    }
+
+    private static String newSaltHex() {
+        byte[] b = new byte[16];
+        new java.security.SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte x : b) sb.append(String.format(java.util.Locale.US, "%02x", x & 0xff));
+        return sb.toString();
+    }
 
     private static float[] map(int[] p) {
         float[] f = new float[COUNT];

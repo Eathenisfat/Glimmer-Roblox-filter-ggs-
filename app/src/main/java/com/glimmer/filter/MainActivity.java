@@ -24,6 +24,205 @@ public class MainActivity extends Activity {
     private static final int REQ_CAPTURE = 100;
     private static final int REQ_IMAGE = 101;
     private static final int REQ_AUDIO = 102;
+    // [v1.0 anchor F13] Coder B: REQ_LOCATION = 103 and onRequestPermissionsResult go here.
+    /** "Remember Wi-Fi networks" option A: Location permission, asked only when the user picks it. */
+    private static final int REQ_LOCATION = 103;
+    // v1.0 (Coder B): Blind test (built only when tapped) and Wi-Fi memory views.
+    private BlindTest blindTest;
+    private LinearLayout blindPanel;
+    private TextView blindTitle;
+    private CheckBox wifiCheck;
+    private TextView wifiModeLine;
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        // Only the Location answer is handled; notifications (1) and audio (REQ_AUDIO) stay as before.
+        if (req != REQ_LOCATION) return;
+        boolean fine = false;
+        for (int i = 0; perms != null && res != null && i < perms.length && i < res.length; i++) {
+            if (Manifest.permission.ACCESS_FINE_LOCATION.equals(perms[i])
+                    && res[i] == android.content.pm.PackageManager.PERMISSION_GRANTED) fine = true;
+        }
+        if (!Prefs.wifiMemory) return;   // turned off again meanwhile
+        // Denied, or only "approximate": use the router address. Never ask again by itself.
+        Prefs.setInt(this, "wifiMode", fine ? 1 : 2);
+        DebugLog.log("Wi-Fi memory: " + (fine ? "using the network name (Location allowed)"
+                : "using the router address (Location not allowed)"));
+        Toast.makeText(this, fine ? "Using the network name" : "No problem: using the router address instead.",
+                Toast.LENGTH_LONG).show();
+        updateWifiModeLine();
+    }
+
+    // ---- v1.0 Remember Wi-Fi networks (Coder B) ----
+
+    /** Asked every time the switch is turned on. Cancel unticks it again. */
+    private void askWifiMode() {
+        final boolean[] chosen = {false};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Remember Wi-Fi networks")
+                .setMessage("How should Glimmer tell your Wi-Fi networks apart?\n\n"
+                        + "A) Use Location permission: knows the exact network. Android only shares the Wi-Fi name "
+                        + "with apps that have Location permission. Glimmer never looks at where you are, and stores "
+                        + "only a scrambled code of the name.\n\n"
+                        + "B) No new permission: uses your router's address. Different networks with the same router "
+                        + "address may be mixed up.")
+                .setPositiveButton("A) Use Location", (d, w) -> {
+                    chosen[0] = true;
+                    Prefs.setInt(this, "wifiMode", 2);      // until Android answers
+                    Prefs.setBool(this, "wifiMemory", true);
+                    updateWifiModeLine();
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
+                })
+                .setNegativeButton("B) No permission", (d, w) -> {
+                    chosen[0] = true;
+                    Prefs.setInt(this, "wifiMode", 2);
+                    Prefs.setBool(this, "wifiMemory", true);
+                    DebugLog.log("Wi-Fi memory: on (router address)");
+                    updateWifiModeLine();
+                })
+                .setNeutralButton("Cancel", null)
+                .setOnDismissListener(d -> {
+                    if (!chosen[0] && wifiCheck != null && !isDestroyed()) wifiCheck.setChecked(false);
+                })
+                .show();
+    }
+
+    private void updateWifiModeLine() {
+        if (wifiModeLine == null) return;
+        if (!Prefs.wifiMemory) { wifiModeLine.setVisibility(View.GONE); return; }
+        wifiModeLine.setVisibility(View.VISIBLE);
+        boolean byName = Prefs.wifiMode == 1 && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        wifiModeLine.setText(byName ? "Telling networks apart by: network name"
+                : "Telling networks apart by: router address (networks with the same router address may be "
+                        + "mixed up)");
+    }
+
+    // ---- v1.0 Blind test (Coder B). Nothing is built or kept until the button is tapped. ----
+
+    private void startBlindTest() {
+        if (blindTest != null) return;
+        blindTest = new BlindTest(Prefs.progress.clone(), new java.util.Random());
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        blindTitle = text("", 16, Theme.title, true);
+        panel.addView(blindTitle);
+        panel.addView(text("Left and right are two different looks. Names are hidden on purpose.",
+                12, Theme.small, false));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        String[] labels = {"Left", "Right", "Can't tell"};
+        int[] picks = {BlindTest.LEFT, BlindTest.RIGHT, BlindTest.SAME};
+        for (int i = 0; i < 3; i++) {
+            final int pick = picks[i];
+            Button b = button(labels[i]);
+            b.setAllCaps(false);
+            b.setOnClickListener(v -> pickBlind(pick));
+            row.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        panel.addView(row);
+        Button cancel = button("Cancel");
+        cancel.setAllCaps(false);
+        cancel.setOnClickListener(v -> {
+            DebugLog.log("Blind test cancelled");
+            endBlindTest();
+        });
+        panel.addView(cancel);
+        LinearLayout parent = (LinearLayout) preview.getParent();
+        parent.addView(panel, parent.indexOfChild(preview) + 1);
+        blindPanel = panel;
+        DebugLog.log("Blind test started");
+        showBlindRound();
+        View sv = findViewById(4242);
+        if (sv instanceof ScrollView) {
+            sv.post(() -> ((ScrollView) sv).smoothScrollTo(0, Math.max(0, preview.getTop() - dp(40))));
+        }
+    }
+
+    private static float[] shaderOf(int[] p) {
+        float[] f = new float[Prefs.COUNT];
+        for (int i = 0; i < f.length; i++) f[i] = p[i];
+        return Presets.toShader(f);
+    }
+
+    private void showBlindRound() {
+        if (blindTest == null) return;
+        blindTitle.setText("Round " + blindTest.round() + " of " + BlindTest.ROUNDS + ": which looks better?");
+        preview.setAB(shaderOf(blindTest.left()), shaderOf(blindTest.right()));
+    }
+
+    private void pickBlind(int choice) {
+        if (blindTest == null || blindTest.done()) return;
+        blindTest.pick(choice);
+        if (blindTest.done()) finishBlindTest(); else showBlindRound();
+    }
+
+    private void finishBlindTest() {
+        final int[] result = blindTest.result();
+        preview.setAB(PreviewView.NEUTRAL, shaderOf(result));
+        if (blindPanel != null) blindPanel.setVisibility(View.GONE);
+        DebugLog.log("Blind test finished");
+        boolean full = Prefs.loadCustom(this).size() >= Prefs.MAX_CUSTOM;
+        android.app.AlertDialog.Builder db = new android.app.AlertDialog.Builder(this)
+                .setTitle("Your look is ready")
+                .setMessage("Left is no filter, right is your new look.")
+                .setOnCancelListener(d -> endBlindTest());
+        if (full) {
+            Toast.makeText(this, "You have " + Prefs.MAX_CUSTOM + " presets. Delete one first.",
+                    Toast.LENGTH_LONG).show();
+            db.setPositiveButton("Use without saving", (d, w) -> {
+                endBlindTest();
+                useLook(result);
+            });
+        } else {
+            db.setPositiveButton("Save and use", (d, w) -> {
+                endBlindTest();
+                saveLook(result, true);
+            });
+            db.setNeutralButton("Save", (d, w) -> {
+                endBlindTest();
+                saveLook(result, false);
+            });
+        }
+        db.setNegativeButton("Discard", (d, w) -> endBlindTest());
+        db.show();
+    }
+
+    private void saveLook(int[] result, boolean use) {
+        askName("Name your look", "My look", name -> {
+            java.util.List<Prefs.Custom> list = Prefs.loadCustom(this);
+            if (list.size() >= Prefs.MAX_CUSTOM) {
+                Toast.makeText(this, "You have " + Prefs.MAX_CUSTOM + " presets. Delete one first.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            list.add(new Prefs.Custom(name, result.clone()));
+            Prefs.saveCustom(this, list);
+            buildCustom();
+            if (use) useLook(result);
+            Toast.makeText(this, "Saved \"" + name + "\"", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void useLook(int[] result) {
+        Prefs.applyValues(this, result.clone());
+        syncBars();
+        preview.requestRender();
+    }
+
+    /** Removes the panel and goes back to the normal preview. Nothing is saved. */
+    private void endBlindTest() {
+        blindTest = null;
+        if (blindPanel != null) {
+            LinearLayout parent = (LinearLayout) blindPanel.getParent();
+            if (parent != null) parent.removeView(blindPanel);
+            blindPanel = null;
+        }
+        blindTitle = null;
+        if (preview != null) preview.setAB(null, null);
+    }
 
     private final SeekBar[] bars = new SeekBar[Prefs.COUNT];
     private final TextView[] vals = new TextView[Prefs.COUNT];
@@ -44,6 +243,9 @@ public class MainActivity extends Activity {
     private String updatePage;
     // Performance and network
     private CheckBox stutterCheck, lowFpsCheck;
+    // v1.0 (Coder A): Guess stutter causes, Heat fingerprint status line.
+    private CheckBox causeCheck;
+    private TextView heatPrintLine;
     private TextView heatNeedsSaver, lowFpsNote, lagInline, lagStepText;
     private LagCheck lagCheck;
     /** A lag check was stopped because the screen was recreated (rotation, leaving it). */
@@ -173,6 +375,8 @@ public class MainActivity extends Activity {
         preview = new PreviewView(this);
         int pw = getResources().getDisplayMetrics().widthPixels - dp(40);
         root.addView(preview, new LinearLayout.LayoutParams(pw, (int) (pw / 2f * 9f / 16f)));
+        // [v1.0 anchor F3 panel] Coder B: the blind test panel is inserted right under the preview (only when tapped).
+        // (startBlindTest() adds it after the preview in this layout; nothing is built until then.)
 
         LinearLayout imgRow = new LinearLayout(this);
         imgRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -245,6 +449,14 @@ public class MainActivity extends Activity {
         adv.addView(text("Shadows up = brighter dark areas. Highlights down = softer bright areas like the sky. "
                 + "Tip: if it gets laggy or hot, lower Glow first (it's the most expensive), "
                 + "then Sharpen, or pick a lower Quality.", 12, Theme.small, false));
+        // [v1.0 anchor F3 button] Coder B: "Blind test: find my look" button and hint go here, before "Quality".
+        Button blind = button("Blind test: find my look");
+        blind.setAllCaps(false);
+        blind.setOnClickListener(v -> startBlindTest());
+        adv.addView(blind);
+        adv.addView(text("Pick the better of two pictures 6 times. Glimmer narrows down brightness, contrast, "
+                + "warmth, color and sharpness and saves the result as a preset. Your current look isn't changed "
+                + "unless you choose it.", 12, Theme.small, false));
 
         adv.addView(text("Quality", 18, Theme.title, true));
         android.widget.RadioGroup qg = new android.widget.RadioGroup(this);
@@ -476,6 +688,10 @@ public class MainActivity extends Activity {
         root.addView(check("Check for updates when I open Glimmer (about once a day; only asks GitHub "
                 + "for the newest version number)", Prefs.autoUpdate,
                 on -> Prefs.setBool(this, "autoUpdate", on)));
+        // v1.0 F16 Crash-safe mode (on by default).
+        root.addView(check("Crash-safe mode: after a crash, ask whether to turn off the smart and v1.0 features",
+                Prefs.crashSafe, on -> Prefs.setBool(this, "crashSafe", on)));
+        root.addView(text("On by default. It never changes anything without asking.", 12, Theme.small, false));
         Button guide = button("Setup guide");
         guide.setAllCaps(false);
         guide.setOnClickListener(v -> showGuide(0));
@@ -522,8 +738,14 @@ public class MainActivity extends Activity {
         setContentView(sv);
         syncBars();
         if (b != null && b.getBoolean("lagStopped", false)) showLagStopped();
-        if (!Prefs.guideDone(this)) showGuide(b != null ? b.getInt("guidePage", 0) : 0);
-        else if (b == null && DebugLog.takeCrashFlag(this)) offerCrashReport();
+        if (!Prefs.guideDone(this)) {
+            // First-ever launch (or first v1.0 run before the guide was finished): store the crash-check
+            // baseline now, so a crash before the guide is done is reported on a later launch instead of being
+            // swallowed as "first run".
+            if (Prefs.lastExitSeenMs(this) < 0) { DebugLog.takeCrashFlag(this); crashExitSinceLastLook(); }
+            showGuide(b != null ? b.getInt("guidePage", 0) : 0);
+        }
+        else if (!crashChecked) { crashChecked = true; checkLastCrash(); }
         if (b == null && Prefs.autoUpdate
                 && System.currentTimeMillis() - Prefs.lastUpdateCheck(this) > 24L * 3600 * 1000) {
             checkForUpdates(true);
@@ -585,6 +807,7 @@ public class MainActivity extends Activity {
             Prefs.setBool(this, "stutterOn", on);
             // Nothing is recorded while this is off, so the "1% low FPS" item (which needs it) goes off too.
             if (!on && lowFpsCheck != null && lowFpsCheck.isChecked()) lowFpsCheck.setChecked(false);
+            if (!on && causeCheck != null && causeCheck.isChecked()) causeCheck.setChecked(false);
         });
         adv.addView(stutterCheck);
         adv.addView(text("While you play, remembers how smooth each frame was, so Sessions can show 1% lows, "
@@ -592,6 +815,16 @@ public class MainActivity extends Activity {
         adv.addView(text("Cost: tiny, but uses a bit more memory for long sessions.", 12, Theme.small, false));
         adv.addView(text("Overlay options \"1% low FPS\" and \"Battery left\" are in the stats overlay \"Show\" "
                 + "list above.", 12, Theme.small, false));
+
+        // v1.0 F2 Guess stutter causes (needs stutter details, so it turns them on)
+        causeCheck = check("Guess stutter causes", Prefs.stutterCause, on -> {
+            Prefs.setBool(this, "stutterCause", on);
+            if (on && stutterCheck != null && !stutterCheck.isChecked()) stutterCheck.setChecked(true);
+        });
+        adv.addView(causeCheck);
+        adv.addView(text("Notes what was going on at each hitch (heat, battery saver, charging, weak Wi-Fi) and "
+                + "shows a pattern in Past sessions.", 12, Theme.hint, false));
+        adv.addView(text("Cost: tiny.", 12, Theme.small, false));
 
         // 9. Heat prediction
         // Android often has no headroom reading on the very first ask: show "Checking..." and ask again
@@ -613,6 +846,32 @@ public class MainActivity extends Activity {
         heatNeedsSaver.setVisibility(Prefs.saver ? View.GONE : View.VISIBLE);
         adv.addView(heatNeedsSaver);
 
+        // v1.0 F1 Heat fingerprint
+        adv.addView(check("Heat fingerprint", Prefs.heatPrint, on -> {
+            Prefs.setBool(this, "heatPrint", on);
+            refreshHeatPrintLine();
+        }));
+        adv.addView(text("Learns how fast your phone heats up with each look, so you know how long you can play "
+                + "before it gets hot.", 12, Theme.hint, false));
+        adv.addView(text("Cost: tiny. Learns only while you play.", 12, Theme.small, false));
+        heatPrintLine = text("", 12, Theme.body, false);
+        adv.addView(heatPrintLine);
+        refreshHeatPrintLine();
+        Button heatByLook = button("Heat by look");
+        heatByLook.setAllCaps(false);
+        heatByLook.setOnClickListener(v -> showHeatByLook());
+        adv.addView(heatByLook);
+
+        // v1.0 F8 Battery cost per effect
+        adv.addView(check("Battery cost per effect", Prefs.batteryCost, on -> Prefs.setBool(this, "batteryCost", on)));
+        adv.addView(text("Compares battery drain in games with each effect on and off, to guess what each one "
+                + "costs.", 12, Theme.hint, false));
+        adv.addView(text("Cost: tiny.", 12, Theme.small, false));
+        Button seeCost = button("See battery cost");
+        seeCost.setAllCaps(false);
+        seeCost.setOnClickListener(v -> showBatteryCost());
+        adv.addView(seeCost);
+
         // 8. Lag check
         adv.addView(text("Checks your Wi-Fi, your router, your internet and Roblox's website. "
                 + "Takes about 15 seconds. Stay on Wi-Fi.", 12, Theme.hint, false));
@@ -622,6 +881,120 @@ public class MainActivity extends Activity {
         lagInline = text("", 12, Theme.heat, false);
         lagInline.setVisibility(View.GONE);
         adv.addView(lagInline);
+        // [v1.0 anchor F13] Coder B: "Remember Wi-Fi networks" block goes here (after lagInline).
+        wifiCheck = check("Remember Wi-Fi networks", Prefs.wifiMemory, on -> {
+            if (on && !Prefs.wifiMemory) askWifiMode();
+            else if (!on) {
+                Prefs.setBool(this, "wifiMemory", false);
+                updateWifiModeLine();
+            }
+        });
+        adv.addView(wifiCheck);
+        adv.addView(text("Keeps lag check results for each Wi-Fi network, so you can see if one place is often "
+                + "laggy. Only a scrambled code of the network is stored.", 12, Theme.hint, false));
+        adv.addView(text("Cost: none while playing. Works only when you run a lag check.", 12, Theme.small, false));
+        adv.addView(text("To remove Location later: Settings > Apps > Glimmer > Permissions.", 12, Theme.small, false));
+        wifiModeLine = text("", 12, Theme.small, false);
+        adv.addView(wifiModeLine);
+        updateWifiModeLine();
+        Button clearWifi = button("Clear Wi-Fi history");
+        clearWifi.setAllCaps(false);
+        clearWifi.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setMessage("Forget lag check results for all Wi-Fi networks?")
+                .setPositiveButton("Clear", (d, w) -> {
+                    WifiSpotsFile.clear(this);
+                    Prefs.newWifiSalt(this);
+                    DebugLog.log("Wi-Fi memory: history cleared");
+                    Toast.makeText(this, "Wi-Fi history cleared", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show());
+        adv.addView(clearWifi);
+    }
+
+    /** Heat fingerprint status line: shown only when the feature is on, filled on a background thread. */
+    private void refreshHeatPrintLine() {
+        if (heatPrintLine == null) return;
+        if (!Prefs.heatPrint) { heatPrintLine.setVisibility(View.GONE); return; }
+        heatPrintLine.setVisibility(View.VISIBLE);
+        heatPrintLine.setText("Current look: ...");
+        new Thread(() -> {
+            String line = HeatPrintFile.currentLine(this);
+            runOnUiThread(() -> {
+                if (!isDestroyed() && Prefs.heatPrint) heatPrintLine.setText(line);
+            });
+        }, "glimmer-heatprint").start();
+    }
+
+    private void showHeatByLook() {
+        new Thread(() -> {
+            java.util.List<String> lines = HeatPrintFile.summary(this);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setPadding(dp(20), dp(8), dp(20), dp(8));
+                if (lines.isEmpty()) box.addView(text("Nothing learned yet. Play with the filter on.", 13, Theme.body, false));
+                for (String l : lines) box.addView(text(l, 13, Theme.body, false));
+                ScrollView sv = new ScrollView(this);
+                sv.addView(box);
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Heat by look")
+                        .setView(sv)
+                        .setPositiveButton("Close", null)
+                        .setNeutralButton("Forget heat data", (d, w) -> new android.app.AlertDialog.Builder(this)
+                                .setMessage("Forget everything learned about heat?")
+                                .setPositiveButton("Forget", (d2, w2) -> {
+                                    new Thread(() -> {
+                                        HeatPrintFile.forget(this);
+                                        runOnUiThread(this::refreshHeatPrintLine);
+                                    }, "glimmer-heatprint").start();
+                                    DebugLog.log("Heat fingerprint: data cleared");
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show())
+                        .show();
+            });
+        }, "glimmer-heatprint").start();
+    }
+
+    private void showBatteryCost() {
+        new Thread(() -> {
+            java.util.List<EffectCost.Sample> all = EffectCostFile.load(this);
+            float hours = EffectCost.totalHours(all);
+            String[] lines = hours >= EffectCost.MIN_HOURS ? EffectCost.lines(all) : null;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setPadding(dp(20), dp(8), dp(20), dp(8));
+                if (lines == null) {
+                    box.addView(text(String.format(java.util.Locale.US, "Needs about 3 h of play (now %.1f h). "
+                            + "Only play off the charger counts.", hours), 13, Theme.body, false));
+                } else {
+                    box.addView(text(String.format(java.util.Locale.US, "Rough guess from %.1f h of play. The game, "
+                            + "screen brightness and signal change drain too.", hours), 12, Theme.small, false));
+                    for (String l : lines) box.addView(text(l, 13, Theme.body, false));
+                }
+                ScrollView sv = new ScrollView(this);
+                sv.addView(box);
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Battery cost per effect")
+                        .setView(sv)
+                        .setPositiveButton("Close", null)
+                        .setNeutralButton("Forget battery data", (d, w) -> new android.app.AlertDialog.Builder(this)
+                                .setMessage("Forget all battery cost data?")
+                                .setPositiveButton("Forget", (d2, w2) -> {
+                                    // On Sessions.IO, after any queued session save, so that save can't re-add data after the clear.
+                                    final android.content.Context app = getApplicationContext();
+                                    Sessions.IO.execute(() -> EffectCostFile.clear(app));
+                                    DebugLog.log("Battery cost: data cleared");
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show())
+                        .show();
+            });
+        }, "glimmer-cost").start();
     }
 
     /**
@@ -726,6 +1099,11 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(8), dp(20), dp(8));
         box.addView(text(r.headline, 16, sevColor(r.severity), true));
+        // [v1.0 anchor F13 result] Coder B: "This network: ..." summary line goes here (13sp).
+        if (!r.spotLine.isEmpty()) {
+            box.addView(text(r.spotLine + (r.spotFallback ? " (router address: Location is off or not allowed)" : ""),
+                    13, Theme.body, false));
+        }
         if (!r.noFacts.isEmpty()) box.addView(text(r.noFacts, 13, Theme.body, false));
         for (LagVerdict.Fact f : r.facts) {
             String full = "• " + f.lead + f.status + f.tail;
@@ -817,6 +1195,16 @@ public class MainActivity extends Activity {
                 "Cost: uses more GPU and may lower FPS.", true, Prefs.visibilityBoost,
                 on -> Prefs.setBool(this, "visibilityBoost", on));
         smartSlider(sub, Prefs.visibilityAmt, p -> Prefs.setInt(this, "visibilityAmt", p));
+
+        // [v1.0 anchor F5] Coder B: "Sharpen less while moving" smartSwitch + slider go here, before the Tip.
+        pendingNote = "Not shown in the Preview, it only works while you play.";
+        sub = smartSwitch(adv, "Sharpen less while moving",
+                "Keeps full sharpening when the picture is still and softens it while you turn or run, so moving "
+                        + "edges don't shimmer.",
+                "Cost: small (checks the picture a few times a second).", false, Prefs.motionSharp,
+                on -> Prefs.setBool(this, "motionSharp", on));
+        smartSlider(sub, Prefs.motionSharpAmt, p -> Prefs.setInt(this, "motionSharpAmt", p));
+        sub.addView(text("Does nothing while Sharpen is 0.", 12, Theme.small, false));
 
         adv.addView(text("Tip: turn on one helper at a time and compare with the Preview. If FPS drops, turn off "
                 + "the ones marked \"heavy\" first.", 12, Theme.small, false));
@@ -965,14 +1353,95 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void offerCrashReport() {
+    // ---- v1.0 F16 Crash-safe mode ----
+
+    /**
+     * Once per process: set when the crash check has actually run (not while the setup guide defers it), so a
+     * rotation or recreate() in the same process skips it, but a new process (e.g. after the service crashed and
+     * the screen is restored from recents with a saved state) checks again.
+     */
+    private static boolean crashChecked;
+
+    /**
+     * Once per process (see crashChecked). Crashed = the crash flag from the Java crash handler,
+     * or a crash exit (Java or native, e.g. a GPU driver) that Android recorded since the last look.
+     */
+    private void checkLastCrash() {
+        boolean firstV1Run = Prefs.lastExitSeenMs(this) < 0;
+        boolean javaCrash = DebugLog.takeCrashFlag(this);
+        boolean exitCrash = crashExitSinceLastLook();
+        // First run of v1.0: a crash flag left over from an older version is cleared without asking.
+        if (firstV1Run) return;
+        if (!javaCrash && !exitCrash) return;
+        if (Prefs.crashSafe) askCrashSafe(javaCrash ? "java" : "native");
+        else offerCrashReport("Glimmer crashed last time", null);
+    }
+
+    /** Reads Android's last few exit reasons once; only REASON_CRASH and REASON_CRASH_NATIVE count. */
+    private boolean crashExitSinceLastLook() {
+        try {
+            android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+            if (am == null) return false;
+            java.util.List<android.app.ApplicationExitInfo> list =
+                    am.getHistoricalProcessExitReasons(getPackageName(), 0, 5);
+            long[] ts = new long[list.size()];
+            int[] reasons = new int[list.size()];
+            for (int i = 0; i < ts.length; i++) {
+                ts[i] = list.get(i).getTimestamp();
+                reasons[i] = list.get(i).getReason();
+            }
+            long last = Prefs.lastExitSeenMs(this);
+            if (last < 0) {
+                // First run of v1.0: don't report crashes from before the update.
+                Prefs.setLastExitSeenMs(this, Math.max(System.currentTimeMillis(), CrashSafe.newestSeen(0, ts)));
+                return false;
+            }
+            boolean crashed = CrashSafe.crashedSince(last, ts, reasons,
+                    android.app.ApplicationExitInfo.REASON_CRASH, android.app.ApplicationExitInfo.REASON_CRASH_NATIVE);
+            long newest = CrashSafe.newestSeen(last, ts);
+            if (newest != last) Prefs.setLastExitSeenMs(this, newest);
+            return crashed;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private void askCrashSafe(String kind) {
+        DebugLog.log("Crash-safe: asked after a crash (" + kind + ")");
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Glimmer crashed last time")
-                .setMessage("Sorry about that. Want to send a bug report so it can be fixed? "
+                .setTitle("Glimmer stopped unexpectedly last time")
+                .setMessage("Turn off the smart features and v1.0 features to be safe? Your sliders, presets and "
+                        + "profiles stay. You can turn things back on one at a time in Advanced settings.")
+                .setCancelable(false)
+                .setPositiveButton("Turn off", (d, w) -> {
+                    // Color-blind help and Visibility boost stay as they are (an accessibility need).
+                    for (String k : CrashSafe.TURN_OFF) if (CrashSafe.shouldTurnOff(k)) Prefs.setBool(this, k, false);
+                    DebugLog.log("Crash-safe: turned off smart and v1.0 features");
+                    Toast.makeText(this, "Smart and v1.0 features turned off", Toast.LENGTH_SHORT).show();
+                    offerCrashReport("Send a bug report?", this::recreate);
+                })
+                .setNegativeButton("Keep my settings", (d, w) -> {
+                    DebugLog.log("Crash-safe: kept settings");
+                    offerCrashReport("Send a bug report?", null);
+                })
+                .show();
+    }
+
+    /**
+     * The crash report offer, then {@code after} (may be null) once it is closed (used to rebuild the screen).
+     * After the crash-safe question it is a single follow-up with its own title, not a second "crashed" dialog.
+     */
+    private void offerCrashReport(String title, Runnable after) {
+        boolean followUp = !title.startsWith("Glimmer crashed");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage((followUp ? "" : "Sorry about that. ")
+                        + "Want to send a bug report so it can be fixed? "
                         + "It has your phone model, Glimmer settings and the debug log. "
                         + "Nothing is sent until you pick an app.")
                 .setPositiveButton("Send report", (d, w) -> BugReport.share(this))
                 .setNegativeButton("Not now", null)
+                .setOnDismissListener(d -> { if (after != null && !isDestroyed()) after.run(); })
                 .show();
     }
 
@@ -1151,6 +1620,7 @@ public class MainActivity extends Activity {
                     + (s.hitches == 1 ? " hitch" : " hitches"), 13, Theme.good, false));
             box.addView(text("\"1% low\" = the FPS of your worst moments. A hitch = a frame over 50 ms. Freezes up to 1 second while playing count; longer pauses and still screens are skipped.",
                     11, Theme.small, false));
+            addStutterCause(box, s.cause);
             int lvl = FrameStats.pacingLevel(s.jitter);
             if (lvl >= 0) {
                 String word = FrameStats.pacingWord(lvl);
@@ -1197,6 +1667,16 @@ public class MainActivity extends Activity {
                 .setView(sv)
                 .setPositiveButton("Close", null)
                 .show();
+    }
+
+    /** v1.0 F2: "Stutter cause (a guess)" lines for a session, when it has at least a minute of data. */
+    private void addStutterCause(LinearLayout box, int[] cause) {
+        int[][] c = StutterCause.split(cause);
+        if (c == null || c[0][1] < 60) return;
+        box.addView(text("Stutter cause (a guess):", 13, Theme.body, true));
+        for (String l : StutterCause.lines(c[0][0], c[0][1], c[1], c[2])) box.addView(text(l, 13, Theme.body, false));
+        String tip = StutterCause.tip(c[0][0], c[0][1], c[1], c[2]);
+        if (tip != null) box.addView(text(tip, 11, Theme.small, false));
     }
 
     /** Rebuilds the "My presets" buttons, three per row. */

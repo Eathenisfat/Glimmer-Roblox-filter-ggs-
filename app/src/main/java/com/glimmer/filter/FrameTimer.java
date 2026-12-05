@@ -45,6 +45,11 @@ final class FrameTimer {
         return stats.hasData() ? Math.round(stats.lowFps()) : -1;
     }
 
+    /** Hitches counted so far in this session (for the stutter cause guess). */
+    static synchronized long hitchesNow() {
+        return stats.hitches();
+    }
+
     /** Copy of the numbers for the finished session, or null when too little was recorded. */
     static synchronized Snapshot snapshot() {
         if (!stats.hasData()) return null;
