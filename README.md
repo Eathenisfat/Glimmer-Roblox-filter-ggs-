@@ -4,7 +4,7 @@ A picture filter for Roblox on Android made by claude. Glimmer makes the game lo
 
 It only changes what you see on your screen. It never touches the game itself, so it is **not a mod or an exploit** and doesn't fake your device type. Because it works on the finished picture, it can't add real shadows or reflections.
 
-> **Status: test version (v1.0.0).** It hasn't been tested on a phone yet, so expect bugs.
+> **Status: test version (v0.6.0).** It hasn't been tested on a phone yet, so expect bugs.
 
 ## What you need
 
