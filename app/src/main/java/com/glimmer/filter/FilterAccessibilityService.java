@@ -200,9 +200,10 @@ public class FilterAccessibilityService extends AccessibilityService {
             glView.setEGLContextClientVersion(2);
             glView.setEGLConfigChooser(new RecordableChooser());
             glView.setPreserveEGLContextOnPause(true);
-            renderer = new GlRenderer(glView, (surface, w, h) -> main.post(() -> {
+            renderer = new GlRenderer(glView, (surface, w, h, releaseOld) -> main.post(() -> {
                 FilterService s = FilterService.instance;
                 if (s != null) s.attach(surface, w, h);
+                if (releaseOld != null) releaseOld.run();   // only now that the capture uses the new one
             }));
             glView.setRenderer(renderer);
             glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);

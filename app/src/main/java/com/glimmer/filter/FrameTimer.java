@@ -2,8 +2,8 @@ package com.glimmer.filter;
 
 /**
  * Glue between the GL thread (frame timestamps) and the rest of the app. One shared {@link FrameStats}
- * for the current session. Does nothing (no work, no memory) unless "Record stutter details" or the
- * "1% low FPS" overlay item is on and Roblox is in front.
+ * for the current session. Does nothing (no work, no memory) unless "Record stutter details" is on
+ * (the "1% low FPS" overlay item needs it) and Roblox is in front.
  */
 final class FrameTimer {
     private static final FrameStats stats = new FrameStats();

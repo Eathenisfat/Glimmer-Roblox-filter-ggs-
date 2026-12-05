@@ -15,11 +15,18 @@ final class ThermalForecast {
     /** Back to level 0 only below this. */
     static final float RELEASE = 0.70f;
 
+    /**
+     * Android may answer NaN when asked twice within about a second (or now and then for no reason). A NaN keeps
+     * the last good level; only this many NaN readings in a row clear it.
+     */
+    static final int BAD_READINGS_TO_CLEAR = 3;
+
     private int level;
+    private int badInRow;
 
     int level() { return level; }
 
-    void reset() { level = 0; }
+    void reset() { level = 0; badInRow = 0; }
 
     static boolean supported(float headroom) {
         return !Float.isNaN(headroom) && !Float.isInfinite(headroom) && headroom >= 0f;
@@ -27,7 +34,11 @@ final class ThermalForecast {
 
     /** Feed one reading; returns the trim level 0 (none), 1 (heat rising) or 2 (about to throttle). */
     int update(float headroom) {
-        if (!supported(headroom)) { level = 0; return 0; }
+        if (!supported(headroom)) {
+            if (++badInRow >= BAD_READINGS_TO_CLEAR) level = 0;
+            return level;
+        }
+        badInRow = 0;
         if (headroom >= THROTTLE) level = 2;
         else if (headroom >= TRIP) level = 1;
         else if (headroom < RELEASE) level = 0;

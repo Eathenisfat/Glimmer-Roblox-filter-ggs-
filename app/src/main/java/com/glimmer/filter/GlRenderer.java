@@ -20,8 +20,11 @@ import javax.microedition.khronos.opengles.GL10;
 final class GlRenderer implements GLSurfaceView.Renderer {
 
     interface Callback {
-        /** Called on the GL thread when the capture target is ready or resized. */
-        void onSurface(Surface surface, int width, int height);
+        /**
+         * Called on the GL thread when the capture target is ready or resized. {@code releaseOld}, when not
+         * null, frees the previous capture target: run it only AFTER the capture was switched to {@code surface}.
+         */
+        void onSurface(Surface surface, int width, int height, Runnable releaseOld);
     }
 
     static final String VERT =
@@ -236,14 +239,14 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     private final float[] texMatrix = new float[16];
 
     /** A linked filter program and where its uniforms are. */
-    private static final class Prog {
+    static final class Prog {
         int id, aPos, aTex, uMat, uTexel, uTex;
         final int[] sl = new int[9];   // the nine slider uniforms
         int[] fx, smartLoc;
 
         static Prog load(String frag) {
             Prog p = new Prog();
-            p.id = link(compile(GLES20.GL_VERTEX_SHADER, VERT), compile(GLES20.GL_FRAGMENT_SHADER, frag));
+            p.id = build(VERT, frag);
             p.aPos = GLES20.glGetAttribLocation(p.id, "aPos");
             p.aTex = GLES20.glGetAttribLocation(p.id, "aTex");
             p.uMat = GLES20.glGetUniformLocation(p.id, "uMat");
@@ -286,6 +289,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
     private int textureId;
     private SurfaceTexture surfaceTexture;
     private Surface surface;
+    private Surface oldSurface;              // previous capture target, still in use until the switch; guarded by this
+    private SurfaceTexture oldTexture;
     private int width = 1, height = 1;
 
     GlRenderer(GLSurfaceView view, Callback callback) {
@@ -297,6 +302,21 @@ final class GlRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        // A new GL context: the old GL objects are gone with the old context, but the old
+        // SurfaceTexture / Surface are Java objects that must be released by hand. The capture may still
+        // be drawing into them, so they are only released once it has switched (see onSurfaceChanged).
+        synchronized (this) {
+            if (oldSurface == null && oldTexture == null) {
+                oldSurface = surface;
+                oldTexture = surfaceTexture;
+            } else {
+                // Still waiting to hand over an older pair: this one was never given to the capture.
+                if (surface != null) surface.release();
+                if (surfaceTexture != null) surfaceTexture.release();
+            }
+        }
+        surface = null;
+        surfaceTexture = null;
         legacy = Prog.load(FRAG);
         smartProg = null;
         smartFailed = false;
@@ -332,7 +352,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         eglOut.release();
         ClipRecorder cr = ClipRecorder.current;
         if (cr != null) cr.onSize(width, height);
-        callback.onSurface(surface, width, height);
+        callback.onSurface(surface, width, height, takeOld());
     }
 
     @Override
@@ -387,6 +407,9 @@ final class GlRenderer implements GLSurfaceView.Renderer {
                     cr.fail();
                 }
             } catch (RuntimeException e) {
+                // Don't leave the encoder surface current (later frames would never reach the screen).
+                try { eglOut.restore(); } catch (RuntimeException ignored) {}
+                GLES20.glViewport(0, 0, width, height);
                 cr.fail();
             }
         } else {
@@ -502,7 +525,8 @@ final class GlRenderer implements GLSurfaceView.Renderer {
      * fails the probe is switched off for good (those features then simply do nothing).
      */
     private void updateProbe() {
-        if (!Prefs.autoExposure) autoExp.reset();
+        // Off, or on at strength 0: no offsets may stay frozen on the picture.
+        if (!Prefs.autoExposure || Prefs.autoExposureAmt <= 0) autoExp.reset();
         if (!Prefs.autoLook) sceneLook.reset();
         boolean wantMap = Prefs.localContrast && Prefs.localContrastAmt > 0 && (!Prefs.saver || Saver.heavyOn);
         if (!wantMap && mapDirty) { localMap.reset(); mapDirty = false; }
@@ -590,7 +614,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
 
     private boolean createProbe() {
         try {
-            probeProg = link(compile(GLES20.GL_VERTEX_SHADER, VERT), compile(GLES20.GL_FRAGMENT_SHADER, PROBE_FRAG));
+            probeProg = build(VERT, PROBE_FRAG);
         } catch (RuntimeException e) {
             killProbe("scene probe shader failed (" + e.getMessage() + ")");
             return false;
@@ -620,7 +644,7 @@ final class GlRenderer implements GLSurfaceView.Renderer {
             int status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
-                probeFbo[0] = 0;
+                freeProbe();
                 killProbe("scene probe buffer is incomplete (0x" + Integer.toHexString(status) + ")");
                 return false;
             }
@@ -628,6 +652,18 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         probeCur = 0;
         probeHavePrev = false;
         return true;
+    }
+
+    /** Deletes whatever probe textures, buffers and program exist (after a failed setup). */
+    private void freeProbe() {
+        for (int k = 0; k < 2; k++) {
+            if (probeFbo[k] != 0) GLES20.glDeleteFramebuffers(1, probeFbo, k);
+            if (probeTex[k] != 0) GLES20.glDeleteTextures(1, probeTex, k);
+            probeFbo[k] = 0;
+            probeTex[k] = 0;
+        }
+        if (probeProg != 0) GLES20.glDeleteProgram(probeProg);
+        probeProg = 0;
     }
 
     // ---- Small textures (brightness map on unit 1, color look on unit 2) ----
@@ -699,8 +735,23 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniform1f(loc[Effects.COUNT], time);
     }
 
+    /** The previous capture target as a release job (null when there is none); clears it here. */
+    private synchronized Runnable takeOld() {
+        final Surface s = oldSurface;
+        final SurfaceTexture t = oldTexture;
+        oldSurface = null;
+        oldTexture = null;
+        if (s == null && t == null) return null;
+        return () -> {
+            if (s != null) s.release();
+            if (t != null) t.release();
+        };
+    }
+
     void release() {
         try { eglOut.release(); } catch (RuntimeException ignored) {}
+        Runnable old = takeOld();
+        if (old != null) old.run();
         if (surface != null) surface.release();
         if (surfaceTexture != null) surfaceTexture.release();
         surface = null;
@@ -721,6 +772,20 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         return s;
     }
 
+    /** Compiles and links a program; no shader object is left behind, even when it fails. */
+    static int build(String vert, String frag) {
+        int vs = compile(GLES20.GL_VERTEX_SHADER, vert);
+        int fs;
+        try {
+            fs = compile(GLES20.GL_FRAGMENT_SHADER, frag);
+        } catch (RuntimeException e) {
+            GLES20.glDeleteShader(vs);
+            throw e;
+        }
+        return link(vs, fs);
+    }
+
+    /** Links two shaders, then detaches and deletes them (the program keeps what it needs). */
     static int link(int vs, int fs) {
         int p = GLES20.glCreateProgram();
         GLES20.glAttachShader(p, vs);
@@ -728,6 +793,10 @@ final class GlRenderer implements GLSurfaceView.Renderer {
         GLES20.glLinkProgram(p);
         int[] ok = new int[1];
         GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0);
+        GLES20.glDetachShader(p, vs);
+        GLES20.glDetachShader(p, fs);
+        GLES20.glDeleteShader(vs);
+        GLES20.glDeleteShader(fs);
         if (ok[0] == 0) {
             String log = GLES20.glGetProgramInfoLog(p);
             GLES20.glDeleteProgram(p);

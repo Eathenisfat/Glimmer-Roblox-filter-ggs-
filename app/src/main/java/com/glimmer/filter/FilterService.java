@@ -263,8 +263,8 @@ public class FilterService extends Service {
 
     /** The overlay's surface is ready (or resized); (re)connect the capture to it. */
     void attach(Surface s, int w, int h) {
+        surface = s;   // always the newest target: the old one is released right after this
         if (projection == null) return;
-        surface = s;
         int dpi = getResources().getDisplayMetrics().densityDpi;
         if (display == null) {
             display = projection.createVirtualDisplay("glimmer", w, h, dpi,

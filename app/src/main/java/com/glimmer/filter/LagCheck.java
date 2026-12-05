@@ -27,7 +27,7 @@ import java.util.Arrays;
  */
 final class LagCheck {
     interface Listener {
-        /** 0 = Wi-Fi signal, 1 = router, 2 = internet, 3 = Roblox. Main thread. */
+        /** 0 = Wi-Fi signal, 1 = router, 2 = internet, 3 = Roblox's website. Main thread. */
         void onStep(int step);
         /** Main thread. */
         void onResult(LagVerdict.Result result);
@@ -36,7 +36,7 @@ final class LagCheck {
     }
 
     static final String[] STEP_TEXT = {"Checking your Wi-Fi signal...", "Checking your router...",
-            "Checking the internet...", "Checking Roblox..."};
+            "Checking the internet...", "Checking Roblox's website..."};
 
     /** Headline of the last finished check, for the bug report ("" if none). No network details. */
     static volatile String lastHeadline = "";
@@ -161,6 +161,13 @@ final class LagCheck {
         }
         in.roblox = new ProbeStats(Arrays.copyOf(res, sent));
 
+        // Wi-Fi link speed drops when the radio idles, so read it again now that there was traffic and
+        // keep the higher one. It is shown for information only.
+        if (in.onWifi) {
+            LagVerdict.Input after = wifiNow(net, cm);
+            if (after.linkMbps > in.linkMbps) in.linkMbps = after.linkMbps;
+        }
+
         if (cancelled) return null;
         return LagVerdict.evaluate(in);
     }
@@ -201,12 +208,17 @@ final class LagCheck {
     }
 
     private int currentRssi(Network net, ConnectivityManager cm) {
+        return wifiNow(net, cm).rssiDbm;
+    }
+
+    /** A fresh read of the Wi-Fi signal and link speed (UNKNOWN / -1 when not available). */
+    private LagVerdict.Input wifiNow(Network net, ConnectivityManager cm) {
         LagVerdict.Input tmp = new LagVerdict.Input();
         try {
             readWifi(tmp, cm.getNetworkCapabilities(net));
         } catch (RuntimeException ignored) {
         }
-        return tmp.rssiDbm;
+        return tmp;
     }
 
     private static int rssiOf(WifiInfo wi) {

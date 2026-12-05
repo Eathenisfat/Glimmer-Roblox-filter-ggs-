@@ -50,9 +50,20 @@ public class ThermalForecastTest {
         assertEquals(0, t.update(0.5f));
     }
 
-    @Test public void unsupportedReadingClearsTrim() {
+    @Test public void singleNanKeepsTheLastGoodTrim() {
         ThermalForecast t = new ThermalForecast();
         t.update(1.2f);
+        assertEquals(2, t.update(Float.NaN));
+        assertEquals(2, t.update(Float.NaN));
+        assertEquals(2, t.update(1.1f));        // a good reading resets the NaN count
+        assertEquals(2, t.update(Float.NaN));
+        assertEquals(2, t.level());
+    }
+
+    @Test public void persistentNanClearsTrim() {
+        ThermalForecast t = new ThermalForecast();
+        t.update(1.2f);
+        for (int i = 1; i < ThermalForecast.BAD_READINGS_TO_CLEAR; i++) assertEquals(2, t.update(Float.NaN));
         assertEquals(0, t.update(Float.NaN));
         assertEquals(0, t.level());
     }

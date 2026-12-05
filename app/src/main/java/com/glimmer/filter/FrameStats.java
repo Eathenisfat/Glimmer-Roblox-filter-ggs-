@@ -9,10 +9,20 @@ import java.util.Arrays;
  * (the series array only grows a few times per session).
  */
 final class FrameStats {
-    /** A frame that took longer than this is a hitch. */
+    /** A counted frame that took longer than this is a hitch. */
     static final float HITCH_MS = 50f;
     /** A gap longer than this is a pause (still screen, app in background), not a slow frame: ignored. */
     static final float PAUSE_MS = 2000f;
+    /**
+     * Still screens: Roblox may only draw a frame now and then. A frame longer than {@link #IDLE_MIN_MS} is
+     * counted (as a hitch) only while the game is clearly drawing: the running average of counted frames is
+     * under {@link #ACTIVE_AVG_MS} (about 30 FPS or better) and the frame is at most {@link #FREEZE_MAX_MS}.
+     * Otherwise (no average yet, a slower average, or a longer gap) it is an idle pause, left out of everything.
+     * Frames up to {@link #IDLE_MIN_MS} are always counted, so a steady slow game (say 15 FPS) still gets numbers.
+     */
+    static final float IDLE_MIN_MS = 250f, ACTIVE_AVG_MS = 33f, FREEZE_MAX_MS = 1000f;
+    /** Weight of a new frame in the running average (exponential moving average). */
+    private static final float AVG_WEIGHT = 1f / 16f;
     /** Pacing words use these limits on jitter (std dev / mean of the frame time). */
     static final float JITTER_SMOOTH = 0.20f, JITTER_UNEVEN = 0.45f;
     /** Stop recording after 4 hours, like the Sessions graphs. */
@@ -28,6 +38,7 @@ final class FrameStats {
     private long count, hitches;
     private double sum, sumSq;
     private long lastNs = -1;
+    private float avgMs = -1f;   // running average of counted frames; -1 = unknown (start, after a gap)
     private double secMs;
     private float worstInSec;
     private float[] series = new float[64];
@@ -36,12 +47,13 @@ final class FrameStats {
     void reset() {
         if (hist != null) Arrays.fill(hist, 0);
         count = 0; hitches = 0; sum = 0; sumSq = 0;
-        lastNs = -1; secMs = 0; worstInSec = 0; seriesLen = 0;
+        lastNs = -1; secMs = 0; worstInSec = 0; seriesLen = 0; avgMs = -1f;
     }
 
     /** Forget the previous timestamp (capture was inactive, or recording was off for a while). */
     void gap() {
         lastNs = -1;
+        avgMs = -1f;
     }
 
     /** True once the 4 hour limit is reached. */
@@ -64,16 +76,24 @@ final class FrameStats {
         addFrameTime(dt / (float) NS_PER_MS);
     }
 
-    /** Add one frame time in milliseconds. NaN, zero, negative and pause-sized values are ignored. */
+    /**
+     * Add one frame time in milliseconds. NaN, zero, negative and pause-sized values are ignored, and so is an
+     * idle pause on a still screen (see {@link #IDLE_MIN_MS}). Every other frame is counted.
+     */
     void addFrameTime(float ms) {
-        if (!(ms > 0f) || ms > PAUSE_MS || full()) return;   // !(x > 0) also catches NaN
+        if (!(ms > 0f) || full()) return;                    // !(x > 0) also catches NaN
+        if (ms > PAUSE_MS) return;
+        if (ms > IDLE_MIN_MS && (avgMs < 0f || avgMs >= ACTIVE_AVG_MS || ms > FREEZE_MAX_MS)) {
+            return;                         // idle pause on a still screen: not a hitch, not in the average
+        }
+        avgMs = avgMs < 0f ? ms : avgMs + (ms - avgMs) * AVG_WEIGHT;
+        if (ms > HITCH_MS) hitches++;
         if (hist == null) hist = new int[BUCKETS];
         int b = Math.min(BUCKETS - 1, (int) (ms / STEP_MS));
         hist[b]++;
         count++;
         sum += ms;
         sumSq += (double) ms * ms;
-        if (ms > HITCH_MS) hitches++;
         if (ms > worstInSec) worstInSec = ms;
         secMs += ms;
         if (secMs >= 1000.0) {

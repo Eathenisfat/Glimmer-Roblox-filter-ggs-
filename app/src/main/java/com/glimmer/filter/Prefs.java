@@ -82,9 +82,12 @@ final class Prefs {
     static volatile boolean stutterOn = false;
     static volatile boolean heatPredict = false;
 
-    /** Frame timing is recorded when "Record stutter details" is on, or the "1% low FPS" overlay item needs it. */
+    /**
+     * Frame timing is recorded only when "Record stutter details" is on (the "1% low FPS" overlay item turns
+     * it on, and is turned off with it). Otherwise it costs nothing.
+     */
     static boolean recordStutter() {
-        return stutterOn || hudItem[HUD_LOW_FPS];
+        return stutterOn;
     }
 
     /** True if any heavy effect (costs GPU) is switched on. */
@@ -161,6 +164,12 @@ final class Prefs {
         visibilityBoost = s.getBoolean("visibilityBoost", false);
         visibilityAmt = pct(s.getInt("visibilityAmt", 50));
         stutterOn = s.getBoolean("stutterOn", false);
+        if (hudItem[HUD_LOW_FPS] && !stutterOn) {
+            // The "1% low FPS" overlay item needs frame timing (an older version could leave it ticked with
+            // stutter details off, showing "--" forever). Same rule as ticking the item in the app.
+            stutterOn = true;
+            s.edit().putBoolean("stutterOn", true).apply();
+        }
         heatPredict = s.getBoolean("heatPredict", false);
     }
 
