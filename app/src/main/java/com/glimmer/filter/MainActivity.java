@@ -43,9 +43,13 @@ public class MainActivity extends Activity {
     private final TextView[] fxVals = new TextView[Effects.COUNT];
     private String updatePage;
     // Performance and network
-    private CheckBox stutterCheck;
+    private CheckBox stutterCheck, lowFpsCheck;
     private TextView heatNeedsSaver, lowFpsNote, lagInline, lagStepText;
     private LagCheck lagCheck;
+    /** A lag check was stopped because the screen was recreated (rotation, leaving it). */
+    private boolean lagStopped;
+    /** A lag check is running right now (started, not yet finished, failed or cancelled). */
+    private boolean lagRunning;
     private android.app.AlertDialog lagProgress, lagResult;
 
     @Override
@@ -355,7 +359,7 @@ public class MainActivity extends Activity {
         adv.addView(text("Show:", 14, Theme.body, false));
         for (int i = 0; i < Prefs.HUD_ITEMS.length; i++) {
             final int idx = i;
-            adv.addView(check(Prefs.HUD_ITEMS[i], Prefs.hudItem[i], on -> {
+            CheckBox item = check(Prefs.HUD_ITEMS[i], Prefs.hudItem[i], on -> {
                 Prefs.setBool(this, "hudItem" + idx, on);
                 if (idx != Prefs.HUD_LOW_FPS) return;
                 // The 1% low item needs frame timing, so turn "Record stutter details" on for the user.
@@ -364,8 +368,10 @@ public class MainActivity extends Activity {
                     Prefs.setBool(this, "stutterOn", true);
                     if (stutterCheck != null && !stutterCheck.isChecked()) stutterCheck.setChecked(true);
                 }
-            }));
+            });
+            adv.addView(item);
             if (i == Prefs.HUD_LOW_FPS) {
+                lowFpsCheck = item;
                 lowFpsNote = text("Needs \"Record stutter details\" (turned on for you).", 12, Theme.small, false);
                 lowFpsNote.setPadding(dp(32), 0, 0, 0);
                 lowFpsNote.setVisibility(Prefs.hudItem[i] ? View.VISIBLE : View.GONE);
@@ -515,6 +521,7 @@ public class MainActivity extends Activity {
         sv.addView(root);
         setContentView(sv);
         syncBars();
+        if (b != null && b.getBoolean("lagStopped", false)) showLagStopped();
         if (!Prefs.guideDone(this)) showGuide(b != null ? b.getInt("guidePage", 0) : 0);
         else if (b == null && DebugLog.takeCrashFlag(this)) offerCrashReport();
         if (b == null && Prefs.autoUpdate
@@ -574,7 +581,11 @@ public class MainActivity extends Activity {
                 + "network. They never touch Roblox.", 12, Theme.hint, false));
 
         // 7. Stutter details
-        stutterCheck = check("Record stutter details", Prefs.stutterOn, on -> Prefs.setBool(this, "stutterOn", on));
+        stutterCheck = check("Record stutter details", Prefs.stutterOn, on -> {
+            Prefs.setBool(this, "stutterOn", on);
+            // Nothing is recorded while this is off, so the "1% low FPS" item (which needs it) goes off too.
+            if (!on && lowFpsCheck != null && lowFpsCheck.isChecked()) lowFpsCheck.setChecked(false);
+        });
         adv.addView(stutterCheck);
         adv.addView(text("While you play, remembers how smooth each frame was, so Sessions can show 1% lows, "
                 + "hitches and a frame-time graph.", 12, Theme.hint, false));
@@ -583,21 +594,27 @@ public class MainActivity extends Activity {
                 + "list above.", 12, Theme.small, false));
 
         // 9. Heat prediction
+        // Android often has no headroom reading on the very first ask: show "Checking..." and ask again
+        // a moment later before saying "Not supported".
         boolean heatOk = Saver.headroomSupported(this);
         CheckBox heat = check("Heat prediction", heatOk && Prefs.heatPredict, on -> Prefs.setBool(this, "heatPredict", on));
         heat.setEnabled(heatOk);
         adv.addView(heat);
         adv.addView(text("Watches how fast your phone is heating up and turns heavy effects off a little early, "
                 + "before it slows itself down.", 12, Theme.hint, false));
-        adv.addView(text("Cost: tiny. Works only on phones that report this (most Android 11+ phones).",
+        adv.addView(text("Cost: tiny. Works only on phones that report their heat forecast to Android.",
                 12, Theme.small, false));
-        if (!heatOk) adv.addView(text("Not supported on this phone", 12, Theme.small, false));
+        if (!heatOk) {
+            TextView heatState = text("Checking...", 12, Theme.small, false);
+            adv.addView(heatState);
+            recheckHeat(heat, heatState, 2);
+        }
         heatNeedsSaver = text("Also needs \"Auto battery/heat saver\" turned on.", 12, Theme.warn, false);
         heatNeedsSaver.setVisibility(Prefs.saver ? View.GONE : View.VISIBLE);
         adv.addView(heatNeedsSaver);
 
         // 8. Lag check
-        adv.addView(text("Finds out if your lag comes from Wi-Fi, your router, your internet, or Roblox. "
+        adv.addView(text("Checks your Wi-Fi, your router, your internet and Roblox's website. "
                 + "Takes about 15 seconds. Stay on Wi-Fi.", 12, Theme.hint, false));
         Button lagBtn = button("Run lag check");
         lagBtn.setOnClickListener(v -> runLagCheck());
@@ -607,14 +624,44 @@ public class MainActivity extends Activity {
         adv.addView(lagInline);
     }
 
+    /**
+     * Asks again for the heat forecast in 1.5 s; Android may answer NaN when asked twice within a second,
+     * so it tries {@code triesLeft} times before saying "Not supported".
+     */
+    private void recheckHeat(CheckBox heat, TextView heatState, int triesLeft) {
+        heatState.postDelayed(() -> {
+            if (isDestroyed()) return;
+            if (Saver.headroomSupported(this)) {
+                heatState.setVisibility(View.GONE);
+                heat.setChecked(Prefs.heatPredict);
+                heat.setEnabled(true);
+            } else if (triesLeft > 1) {
+                recheckHeat(heat, heatState, triesLeft - 1);
+            } else {
+                heatState.setText("Not supported on this phone");
+            }
+        }, 1500);
+    }
+
     private void dismissLag() {
         if (lagProgress != null) { lagProgress.dismiss(); lagProgress = null; }
         if (lagResult != null) { lagResult.dismiss(); lagResult = null; }
     }
 
+    private void showLagStopped() {
+        lagStopped = true;
+        lagInline.setText("Lag check stopped because the screen turned or you left it. "
+                + "Tap \"Run lag check\" to try again.");
+        lagInline.setTextColor(Theme.small);
+        lagInline.setVisibility(View.VISIBLE);
+    }
+
     private void runLagCheck() {
         if (lagCheck != null) lagCheck.cancel();
         dismissLag();
+        lagStopped = false;
+        lagRunning = false;
+        lagInline.setTextColor(Theme.heat);
         lagInline.setVisibility(View.GONE);
         if (!LagCheck.hasNetwork(this)) {
             Toast.makeText(this, "No internet connection", Toast.LENGTH_SHORT).show();
@@ -634,12 +681,14 @@ public class MainActivity extends Activity {
         box.addView(pb);
         final LagCheck check = new LagCheck(this);
         lagCheck = check;
+        lagRunning = true;
         lagProgress = new android.app.AlertDialog.Builder(this)
                 .setTitle("Lag check")
                 .setView(box)
                 .setCancelable(false)
                 .setNegativeButton("Cancel", (d, w) -> {
                     check.cancel();
+                    lagRunning = false;
                     lagProgress = null;
                     Toast.makeText(this, "Lag check cancelled", Toast.LENGTH_SHORT).show();
                 })
@@ -651,11 +700,15 @@ public class MainActivity extends Activity {
             }
             @Override public void onResult(LagVerdict.Result r) {
                 if (isDestroyed() || lagCheck != check) return;
+                lagRunning = false;
+                lagStopped = false;   // it finished: nothing was stopped
                 if (lagProgress != null) { lagProgress.dismiss(); lagProgress = null; }
                 showLagResult(r);
             }
             @Override public void onFailed() {
                 if (isDestroyed() || lagCheck != check) return;
+                lagRunning = false;
+                lagStopped = false;   // it finished: nothing was stopped
                 if (lagProgress != null) { lagProgress.dismiss(); lagProgress = null; }
                 Toast.makeText(MainActivity.this, "The lag check couldn't finish. Try again.",
                         Toast.LENGTH_LONG).show();
@@ -664,7 +717,8 @@ public class MainActivity extends Activity {
     }
 
     private static int sevColor(int severity) {
-        return severity == LagVerdict.GOOD ? Theme.good : severity == LagVerdict.WARN ? Theme.ping : Theme.heat;
+        return severity == LagVerdict.GOOD ? Theme.good : severity == LagVerdict.WARN ? Theme.ping
+                : severity == LagVerdict.NEUTRAL ? Theme.small : Theme.heat;
     }
 
     private void showLagResult(LagVerdict.Result r) {
@@ -926,6 +980,9 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putInt("guidePage", guidePage);
+        // A check that is still running is cancelled in onDestroy; say so on the new screen.
+        // One that already finished (or failed, or was cancelled by the user) was not stopped.
+        out.putBoolean("lagStopped", lagStopped || lagRunning);
     }
 
     @Override
@@ -1092,7 +1149,7 @@ public class MainActivity extends Activity {
         if (s.hasFrames()) {
             box.addView(text("Smoothness: 1% low " + Math.round(s.low1) + " FPS, " + s.hitches
                     + (s.hitches == 1 ? " hitch" : " hitches"), 13, Theme.good, false));
-            box.addView(text("\"1% low\" = the FPS of your worst moments. A hitch = a frame that took over 50 ms.",
+            box.addView(text("\"1% low\" = the FPS of your worst moments. A hitch = a frame over 50 ms. Freezes up to 1 second while playing count; longer pauses and still screens are skipped.",
                     11, Theme.small, false));
             int lvl = FrameStats.pacingLevel(s.jitter);
             if (lvl >= 0) {

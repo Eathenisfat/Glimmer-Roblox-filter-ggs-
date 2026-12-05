@@ -5,16 +5,21 @@ import java.util.List;
 
 /**
  * Turns the lag-check measurements into a plain-language verdict. No Android code.
- * Priority: no network, mobile data, weak Wi-Fi, slow router, slow internet, slow Roblox, all fine.
+ * Priority: no network, mobile data, weak Wi-Fi, slow router, slow internet, slow Roblox website, all fine.
  */
 final class LagVerdict {
     static final int UNKNOWN = Integer.MIN_VALUE;
     static final int GOOD = 0, WARN = 1, BAD = 2;
+    /** Fact colour only (plain small text): information that is neither good nor bad. Never a verdict severity. */
+    static final int NEUTRAL = 3;
 
     static final int NO_NETWORK = 1, MOBILE = 2, WIFI_WEAK = 3, ROUTER = 4, INTERNET = 5, ROBLOX = 6, FINE = 7;
 
-    /** RSSI limits (dBm) and link speed limit (Mbps). */
-    static final int RSSI_STRONG = -60, RSSI_OK = -70, LINK_WEAK_MBPS = 20;
+    /**
+     * RSSI limits (dBm): Strong from -60, OK -61..-74, Weak at -75 and below. Link speed is shown for
+     * information only; it never changes the verdict.
+     */
+    static final int RSSI_STRONG = -60, RSSI_WEAK = -75;
     /** Median limits in ms: up to the first = good, up to the second = OK, above = slow. */
     static final int GW_GREAT = 10, GW_OK = 30;
     static final int NET_GOOD = 40, NET_OK = 100;
@@ -70,18 +75,21 @@ final class LagVerdict {
 
         int netSev = netSeverity(net), rbxSev = rbxSeverity(rbx);
         int lossSev = lossSeverity(lostAll(in), sentAll(in));
-        int wifiSev = in.onWifi ? wifiSeverity(in.rssiDbm, in.linkMbps) : GOOD;
+        int wifiSev = in.onWifi ? wifiSeverity(in.rssiDbm) : GOOD;
         int gwSev = gwSeverity(gw);
 
         // Facts
         if (in.onWifi) {
-            r.facts.add(wifiFact(in.rssiDbm, in.linkMbps, wifiSev));
+            r.facts.add(wifiFact(in.rssiDbm, wifiSev));
+            if (in.linkMbps > 0) {
+                r.facts.add(new Fact("Wi-Fi speed to router: ", in.linkMbps + " Mbps", " (info only)", GOOD));
+            }
             if (gw.sent() > 0) r.facts.add(gatewayFact(gw, gwSev, net));
         } else {
             r.facts.add(new Fact("Connection: ", "Mobile data", " (no Wi-Fi check)", GOOD));
         }
         r.facts.add(timeFact("Internet: ", net, netSev));
-        r.facts.add(timeFact("Roblox: ", rbx, rbxSev));
+        r.facts.add(timeFact("Roblox website: ", rbx, rbxSev));
         r.facts.add(lossFact(lostAll(in), sentAll(in), lossSev));
 
         boolean netBad = net.sent() > 0 && (net.answered() == 0 || net.medianMs() > NET_OK || net.loss() >= TARGET_LOSSY);
@@ -96,7 +104,7 @@ final class LagVerdict {
             r.severity = Math.max(Math.max(netSev, rbxSev), lossSev);
             return r;
         }
-        boolean weak = (in.rssiDbm != UNKNOWN && in.rssiDbm < RSSI_OK) || (in.linkMbps > 0 && in.linkMbps < LINK_WEAK_MBPS);
+        boolean weak = in.rssiDbm != UNKNOWN && in.rssiDbm <= RSSI_WEAK;   // signal only, never link speed
         if (weak) {
             r.kind = WIFI_WEAK;
             r.headline = "Your Wi-Fi signal is weak";
@@ -124,8 +132,9 @@ final class LagVerdict {
         }
         if (rbxBad) {
             r.kind = ROBLOX;
-            r.headline = "Roblox looks slow, but your internet is fine";
-            r.tryText = "This is probably on Roblox's side. Try a different server or wait a few minutes.";
+            r.headline = "Roblox's website was slow to answer";
+            r.tryText = "Your internet looks fine. We can't test Roblox's game servers directly, so they may be "
+                    + "fine or slow. Try a different server or wait a few minutes.";
             r.severity = BAD;
             return r;
         }
@@ -140,11 +149,10 @@ final class LagVerdict {
 
     // ---- thresholds ----
 
-    static int wifiSeverity(int rssi, int link) {
-        int s = GOOD;
-        if (rssi != UNKNOWN) s = Math.max(s, rssi >= RSSI_STRONG ? GOOD : rssi >= RSSI_OK ? WARN : BAD);
-        if (link > 0 && link < LINK_WEAK_MBPS) s = Math.max(s, BAD);
-        return s;
+    /** From the signal only. Unknown signal = WARN, never BAD. */
+    static int wifiSeverity(int rssi) {
+        if (rssi == UNKNOWN) return WARN;
+        return rssi >= RSSI_STRONG ? GOOD : rssi > RSSI_WEAK ? WARN : BAD;
     }
 
     static int gwSeverity(ProbeStats p) {
@@ -174,12 +182,26 @@ final class LagVerdict {
         return pct <= LOSS_NONE_PCT ? GOOD : pct <= LOSS_SOME_PCT ? WARN : BAD;
     }
 
+    /**
+     * The router never answered but the internet did: many routers just ignore this test, so it is shown
+     * as neutral information and its tries are left out of "Lost tries".
+     */
+    static boolean routerSilent(ProbeStats gw, ProbeStats net) {
+        gw = n(gw);
+        net = n(net);
+        return gw.sent() > 0 && gw.answered() == 0 && net.answered() > 0;
+    }
+
+    private static boolean countRouter(Input in) {
+        return in.onWifi && !routerSilent(in.gateway, in.internet);
+    }
+
     private static int lostAll(Input in) {
-        return (in.onWifi ? n(in.gateway).lost() : 0) + n(in.internet).lost() + n(in.roblox).lost();
+        return (countRouter(in) ? n(in.gateway).lost() : 0) + n(in.internet).lost() + n(in.roblox).lost();
     }
 
     private static int sentAll(Input in) {
-        return (in.onWifi ? n(in.gateway).sent() : 0) + n(in.internet).sent() + n(in.roblox).sent();
+        return (countRouter(in) ? n(in.gateway).sent() : 0) + n(in.internet).sent() + n(in.roblox).sent();
     }
 
     private static ProbeStats n(ProbeStats p) {
@@ -188,19 +210,16 @@ final class LagVerdict {
 
     // ---- fact lines ----
 
-    private static Fact wifiFact(int rssi, int link, int sev) {
-        if (rssi == UNKNOWN && link <= 0) return new Fact("Wi-Fi signal: ", "Unknown", "", WARN);
+    private static Fact wifiFact(int rssi, int sev) {
+        if (rssi == UNKNOWN) return new Fact("Wi-Fi signal: ", "Unknown", "", WARN);
         String word = sev == GOOD ? "Strong" : sev == WARN ? "OK" : "Weak";
-        StringBuilder t = new StringBuilder(" (");
-        if (rssi != UNKNOWN) t.append(rssi).append(" dBm");
-        if (link > 0) t.append(rssi != UNKNOWN ? ", " : "").append(link).append(" Mbps");
-        t.append(')');
-        return new Fact("Wi-Fi signal: ", word, t.toString(), sev);
+        return new Fact("Wi-Fi signal: ", word, " (" + rssi + " dBm)", sev);
     }
 
     private static Fact gatewayFact(ProbeStats gw, int sev, ProbeStats net) {
         if (gw.answered() == 0) {
             // Many routers ignore this kind of probe. Only call it bad when the internet failed as well.
+            if (routerSilent(gw, net)) return new Fact("Router: ", "didn't answer test", " (normal for many routers)", NEUTRAL);
             boolean netDead = net.sent() > 0 && net.answered() == 0;
             return netDead ? new Fact("Router: ", "no answer", "", BAD)
                     : new Fact("Router: ", "no answer", " (some routers don't reply to this test)", WARN);

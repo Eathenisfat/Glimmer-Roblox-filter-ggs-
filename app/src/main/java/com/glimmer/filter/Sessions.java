@@ -111,12 +111,25 @@ final class Sessions {
         final Session done = s;
         final Context app = c.getApplicationContext();
         new Thread(() -> {
+            prepend(app, done);
+            DebugLog.log("Session saved: " + done.secs + "s, avg FPS " + Math.round(done.avgFps));
+        }, "glimmer-session").start();
+    }
+
+    /**
+     * Guards sessions.json: load, prepend, save and clear. Separate from the class lock so sample() and
+     * noteBattery() (called every second) never wait for file reads and writes.
+     */
+    private static final Object FILE_LOCK = new Object();
+
+    /** Load, add the new session in front, trim and save, all under one lock so two saves (or a clear) can't mix. */
+    private static void prepend(Context app, Session done) {
+        synchronized (FILE_LOCK) {
             List<Session> all = load(app);
             all.add(0, done);
             while (all.size() > KEEP) all.remove(all.size() - 1);
             save(app, all);
-            DebugLog.log("Session saved: " + done.secs + "s, avg FPS " + Math.round(done.avgFps));
-        }, "glimmer-session").start();
+        }
     }
 
     /** Averages the samples into at most POINTS buckets. Unknown pings (-1) are skipped. */
@@ -140,7 +153,13 @@ final class Sessions {
         return new File(c.getFilesDir(), "sessions.json");
     }
 
-    static synchronized List<Session> load(Context c) {
+    static List<Session> load(Context c) {
+        synchronized (FILE_LOCK) {
+            return loadFile(c);
+        }
+    }
+
+    private static List<Session> loadFile(Context c) {
         List<Session> out = new ArrayList<>();
         try {
             File f = file(c);
@@ -176,7 +195,8 @@ final class Sessions {
         return out;
     }
 
-    private static synchronized void save(Context c, List<Session> all) {
+    /** Only under FILE_LOCK. */
+    private static void save(Context c, List<Session> all) {
         try {
             JSONArray a = new JSONArray();
             for (Session s : all) {
@@ -209,8 +229,10 @@ final class Sessions {
         return out;
     }
 
-    static synchronized void clear(Context c) {
-        file(c).delete();
+    static void clear(Context c) {
+        synchronized (FILE_LOCK) {
+            file(c).delete();
+        }
     }
 
     private Sessions() {}

@@ -89,10 +89,11 @@ public class LagVerdictTest {
         assertEquals(LagVerdict.GOOD, r.severity);
         assertTrue(r.tryText.startsWith("If it still lags"));
         String f = facts(r);
-        assertTrue(f, f.contains("• Wi-Fi signal: Strong (-52 dBm, 433 Mbps)"));
+        assertTrue(f, f.contains("• Wi-Fi signal: Strong (-52 dBm)"));
+        assertTrue(f, f.contains("• Wi-Fi speed to router: 433 Mbps (info only)"));
         assertTrue(f, f.contains("• Router: 4 ms - Great"));
         assertTrue(f, f.contains("• Internet: 28 ms - Good"));
-        assertTrue(f, f.contains("• Roblox: 45 ms - Good"));
+        assertTrue(f, f.contains("• Roblox website: 45 ms - Good"));
         assertTrue(f, f.contains("• Lost tries: 0 of 20 - None"));
     }
 
@@ -151,37 +152,45 @@ public class LagVerdictTest {
 
     @Test public void weakWifiBySignal() {
         LagVerdict.Input in = good();
-        in.rssiDbm = -71;
+        in.rssiDbm = -75;
         in.internet = p(300, 8);   // worse things lower down must not win
         LagVerdict.Result r = LagVerdict.evaluate(in);
         assertEquals(LagVerdict.WIFI_WEAK, r.kind);
         assertEquals("Your Wi-Fi signal is weak", r.headline);
         assertEquals("Move closer to your router, or take a different room. Fewer walls helps a lot.", r.tryText);
         assertEquals(LagVerdict.BAD, r.severity);
-        assertTrue(facts(r), facts(r).contains("Wi-Fi signal: Weak (-71 dBm, 433 Mbps)"));
+        assertTrue(facts(r), facts(r).contains("Wi-Fi signal: Weak (-75 dBm)"));
     }
 
-    @Test public void weakWifiByLinkSpeed() {
+    @Test public void slowLinkSpeedAloneIsNeverWeak() {
         LagVerdict.Input in = good();
-        in.linkMbps = 19;
-        assertEquals(LagVerdict.WIFI_WEAK, kind(in));
-        in.linkMbps = 20;
-        assertEquals(LagVerdict.FINE, kind(in));
+        in.linkMbps = 6;                  // far from the router, idle radio: info only
+        LagVerdict.Result r = LagVerdict.evaluate(in);
+        assertEquals(LagVerdict.FINE, r.kind);
+        assertEquals(LagVerdict.GOOD, r.severity);
+        assertTrue(facts(r), facts(r).contains("• Wi-Fi signal: Strong (-52 dBm)"));
+        assertTrue(facts(r), facts(r).contains("• Wi-Fi speed to router: 6 Mbps (info only)"));
+        for (LagVerdict.Fact f : r.facts) {
+            if (f.lead.startsWith("Wi-Fi speed")) assertEquals(LagVerdict.GOOD, f.severity);
+        }
     }
 
     @Test public void wifiSignalBoundaries() {
         LagVerdict.Input in = good();
         in.rssiDbm = -60;
-        assertEquals(LagVerdict.GOOD, LagVerdict.wifiSeverity(-60, 433));
-        assertEquals(LagVerdict.WARN, LagVerdict.wifiSeverity(-61, 433));
-        assertEquals(LagVerdict.WARN, LagVerdict.wifiSeverity(-70, 433));
-        assertEquals(LagVerdict.BAD, LagVerdict.wifiSeverity(-71, 433));
+        assertEquals(LagVerdict.GOOD, LagVerdict.wifiSeverity(-60));
+        assertEquals(LagVerdict.WARN, LagVerdict.wifiSeverity(-61));
+        assertEquals(LagVerdict.WARN, LagVerdict.wifiSeverity(-74));
+        assertEquals(LagVerdict.BAD, LagVerdict.wifiSeverity(-75));
+        assertEquals(LagVerdict.WARN, LagVerdict.wifiSeverity(LagVerdict.UNKNOWN));
         assertTrue(facts(LagVerdict.evaluate(in)).contains("Wi-Fi signal: Strong (-60 dBm"));
         in.rssiDbm = -61;
         assertTrue(facts(LagVerdict.evaluate(in)).contains("Wi-Fi signal: OK (-61 dBm"));
         assertEquals(LagVerdict.FINE, kind(in));
-        in.rssiDbm = -70;
+        in.rssiDbm = -74;
         assertEquals(LagVerdict.FINE, kind(in));
+        in.rssiDbm = -75;
+        assertEquals(LagVerdict.WIFI_WEAK, kind(in));
     }
 
     @Test public void unknownWifiNumbersAreHandled() {
@@ -191,8 +200,14 @@ public class LagVerdictTest {
         LagVerdict.Result r = LagVerdict.evaluate(in);
         assertEquals(LagVerdict.FINE, r.kind);
         assertTrue(facts(r), facts(r).contains("Wi-Fi signal: Unknown"));
-        in.linkMbps = 300;       // only the speed known
-        assertTrue(facts(LagVerdict.evaluate(in)), facts(LagVerdict.evaluate(in)).contains("Wi-Fi signal: Strong (300 Mbps)"));
+        assertFalse(facts(r), facts(r).contains("Wi-Fi speed"));
+        assertEquals(LagVerdict.WARN, r.facts.get(0).severity);
+        in.linkMbps = 300;       // only the speed known: signal stays Unknown (WARN), speed is info
+        r = LagVerdict.evaluate(in);
+        assertEquals(LagVerdict.FINE, r.kind);
+        assertTrue(facts(r), facts(r).contains("Wi-Fi signal: Unknown"));
+        assertTrue(facts(r), facts(r).contains("Wi-Fi speed to router: 300 Mbps (info only)"));
+        assertEquals(LagVerdict.WARN, r.facts.get(0).severity);
         in.linkMbps = -1;
         in.rssiDbm = -55;        // only the signal known
         assertTrue(facts(LagVerdict.evaluate(in)).contains("Wi-Fi signal: Strong (-55 dBm)"));
@@ -233,7 +248,13 @@ public class LagVerdictTest {
         in.gateway = new ProbeStats(new int[]{-1, -1, -1, -1, -1});
         LagVerdict.Result r = LagVerdict.evaluate(in);
         assertEquals(LagVerdict.FINE, r.kind);
-        assertTrue(facts(r), facts(r).contains("Router: no answer"));
+        assertTrue(facts(r), facts(r).contains("• Router: didn't answer test (normal for many routers)"));
+        LagVerdict.Fact gwFact = r.facts.get(2);
+        assertEquals("Router: ", gwFact.lead);
+        assertEquals(LagVerdict.NEUTRAL, gwFact.severity);
+        // the silent router's tries are left out of "Lost tries" (8 internet + 7 Roblox website)
+        assertTrue(facts(r), facts(r).contains("Lost tries: 0 of 15 - None"));
+        assertEquals(LagVerdict.GOOD, r.severity);
     }
 
     @Test public void routerNoAnswerAndNoInternetBlamesTheRouter() {
@@ -244,7 +265,8 @@ public class LagVerdictTest {
         LagVerdict.Result r = LagVerdict.evaluate(in);
         assertEquals(LagVerdict.ROUTER, r.kind);
         assertTrue(facts(r), facts(r).contains("Router: no answer"));
-        assertEquals(LagVerdict.BAD, r.facts.get(1).severity);
+        assertEquals(LagVerdict.BAD, r.facts.get(2).severity);
+        assertTrue(facts(r), facts(r).contains("Lost tries: 9 of 9"));   // router tries count here
     }
 
     @Test public void missingGatewayIsSkipped() {
@@ -299,24 +321,25 @@ public class LagVerdictTest {
         in.roblox = p(121, 7);
         LagVerdict.Result r = LagVerdict.evaluate(in);
         assertEquals(LagVerdict.ROBLOX, r.kind);
-        assertEquals("Roblox looks slow, but your internet is fine", r.headline);
-        assertEquals("This is probably on Roblox's side. Try a different server or wait a few minutes.", r.tryText);
-        assertTrue(facts(r), facts(r).contains("Roblox: 121 ms - Slow"));
+        assertEquals("Roblox's website was slow to answer", r.headline);
+        assertEquals("Your internet looks fine. We can't test Roblox's game servers directly, so they may be "
+                + "fine or slow. Try a different server or wait a few minutes.", r.tryText);
+        assertTrue(facts(r), facts(r).contains("Roblox website: 121 ms - Slow"));
     }
 
     @Test public void robloxBoundariesAndNoAnswer() {
         LagVerdict.Input in = good();
         in.roblox = p(120, 7);
         assertEquals(LagVerdict.FINE, kind(in));
-        assertTrue(facts(LagVerdict.evaluate(in)).contains("Roblox: 120 ms - OK"));
+        assertTrue(facts(LagVerdict.evaluate(in)).contains("Roblox website: 120 ms - OK"));
         in.roblox = p(60, 7);
-        assertTrue(facts(LagVerdict.evaluate(in)).contains("Roblox: 60 ms - Good"));
+        assertTrue(facts(LagVerdict.evaluate(in)).contains("Roblox website: 60 ms - Good"));
         in.roblox = p(61, 7);
-        assertTrue(facts(LagVerdict.evaluate(in)).contains("Roblox: 61 ms - OK"));
+        assertTrue(facts(LagVerdict.evaluate(in)).contains("Roblox website: 61 ms - OK"));
         in.roblox = new ProbeStats(new int[]{-1, -1, -1});
         LagVerdict.Result r = LagVerdict.evaluate(in);
         assertEquals(LagVerdict.ROBLOX, r.kind);
-        assertTrue(facts(r), facts(r).contains("Roblox: no answer"));
+        assertTrue(facts(r), facts(r).contains("Roblox website: no answer"));
     }
 
     @Test public void priorityOrder() {
@@ -381,7 +404,7 @@ public class LagVerdictTest {
     }
 
     @Test public void factStatusSitsInsideTheText() {
-        LagVerdict.Fact f = LagVerdict.evaluate(good()).facts.get(1);
+        LagVerdict.Fact f = LagVerdict.evaluate(good()).facts.get(2);   // after Wi-Fi signal and Wi-Fi speed
         assertEquals("Router: 4 ms - ", f.lead);
         assertEquals("Great", f.status);
         assertEquals(LagVerdict.GOOD, f.severity);

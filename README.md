@@ -36,6 +36,7 @@ A guide opens the first time you launch the app. In short:
 - Light, dark or automatic app theme
 - A simple first screen (Start, profile, presets, preview); everything else is under "Advanced settings"
 - Game profiles: remember the look and stats overlay choice for each game
+- **Extra effects:** ground gloss (a fake mirrored reflection below a horizon line), shadow and highlight tints, gamma, glow size, haze, film grain and a color fringe. They only change the picture on your screen; Glimmer never modifies, hooks or injects into Roblox.
 
 **In game**
 - Stats overlay: ping, FPS, battery, temperature, time played, battery drain per hour, 1% low FPS, battery time left, or a minimal FPS-only mode. You choose what shows, which corner, the size and the background.
@@ -59,16 +60,15 @@ A guide opens the first time you launch the app. In short:
 - Color-blind help: Shifts colors for protanopia, deuteranopia or tritanopia, plus a visibility boost (heavy) that outlines objects. Off by default.
 
 **Performance and network** (Advanced settings; off by default)
-- Stutter details: Records frame times to show 1% low FPS, hitches (frames over 50 ms) and a pacing grade in Sessions, with a frame-time graph, and optionally "1% low FPS" on the stats overlay. Off by default.
-- Lag check: A 15-second test that tells you if lag is from Wi-Fi, router, internet or Roblox. It only runs when you tap "Run lag check". Off by default (nothing runs in the background).
+- Stutter details: Records frame times to show 1% low FPS, hitches (frames over 50 ms; freezes up to 1 second while playing count as hitches; longer pauses and still screens are skipped) and a pacing grade in Sessions, with a frame-time graph, and optionally "1% low FPS" on the stats overlay. Off by default.
+- Lag check: A 15-second test that tells you if lag is from Wi-Fi, router, internet or Roblox's website (not the game servers). It's a button, not a switch: it only runs when you tap "Run lag check", and nothing runs in the background.
 - Heat prediction: Turns heavy effects off a little early when the phone is heating fast (uses Android's thermal headroom forecast; needs the Auto battery/heat saver; not every phone supports it). Off by default.
 - Battery time left: Estimates how long your battery will last from your drain rate, as "Battery left" on the stats overlay and as drain per hour and "a full charge lasts about X h" in Sessions. Off by default.
 
-All of this only changes or measures what's on your screen; Glimmer never touches Roblox. Untested on a real phone as of v0.6.0.
+All of this only changes the picture on your screen or measures your phone and network; it never reads or touches Roblox's game. Untested on a real phone as of v0.6.0.
 
 **After you play**
 - FPS, ping and temperature graphs for your last 10 sessions (plus 1% low, hitches, pacing, a frame-time graph and battery drain if you turned on stutter details and played long enough)
-- **Extra effects:** ground gloss (a fake mirrored reflection below a horizon line), shadow and highlight tints, gamma, glow size, haze, film grain and a color fringe. They only change the picture on your screen; Glimmer never modifies, hooks or injects into Roblox.
 - Update check: tells you when a newer Glimmer is on GitHub (about once a day, can be turned off)
 
 ## Privacy
@@ -87,6 +87,8 @@ Open Glimmer, scroll to **Help**, tap **Send bug report** (or **Copy log**) and 
 - Roblox might block recording its sound. If a clip says "(sound was silent)", it probably does.
 - How the notification bar is detected may differ between phones.
 - FPS in Glimmer counts frames that change on screen, so it drops on still screens even when the game isn't lagging.
+- Hitches and 1% low: while the game is drawing at about 30 FPS or better, a freeze of up to 1 second counts as a hitch. Longer pauses, and slow frames (over 0.25 s) on still screens or in slow games, are skipped. The first slow frame when a game switches to a still menu may count as one hitch.
+- Games running under about 4 FPS show no stutter stats (every frame is too slow to tell apart from a still screen).
 
 ## Building it yourself
 
