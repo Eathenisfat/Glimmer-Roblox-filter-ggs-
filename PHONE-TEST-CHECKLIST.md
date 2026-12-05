@@ -82,7 +82,7 @@ After a failure: Help > **Send bug report**.
 ## After play
 - [ ] Stopping the filter after 20+ seconds adds a session with FPS and ping graphs.
 
-## New in 1.0.0 (all new switches are OFF by default; Advanced settings > Smart picture and Performance and network)
+## New in 0.6.0 (all new switches are OFF by default; Advanced settings > Smart picture and Performance and network)
 - [ ] With every new switch off, the picture looks exactly like v0.5.0 (compare with the Preview).
 - [ ] Auto brightness: walk from a bright area to a dark one; the picture eases over about a second, with no flashing or pumping.
 - [ ] Lift dark areas: dark corners get brighter; bright sky does not turn grey. Note FPS before and after.
